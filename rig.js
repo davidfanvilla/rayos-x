@@ -36,7 +36,7 @@ export function modelPose(width,height,view){
   const top=view.top||0,bottom=view.margin||0;
   const s=Math.min((height-top-bottom)/view.range,width/(view.range*(view.range>1200?.45:.81)));
   const m=new M().makeRotationX(view.pitch).multiply(new M().makeRotationY(view.yaw)).scale(v(s,s,s));
-  return {base:at(m,v(view.cx,view.cy,0),v(width*.5,(height+bottom-top)*.5,0))};
+  return {base:at(m,v(view.cx,view.cy,view.cz||0),v(width*.5,(height+bottom-top)*.5,0))};
 }
 function headPose(points,face,w,h,scale) {
   const eye=v(0,1527,49), l=face?.faceLandmarks?.[0], data=face?.facialTransformationMatrixes?.[0]?.data;

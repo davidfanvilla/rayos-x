@@ -1,6 +1,6 @@
 // Rayos X de David Villafán. Vídeo y modelos sincronizados en el dispositivo.
-import {makeFilm} from './anatomy.js?v=3d1';
-import {HOME,views} from './rig.js';
+import {makeFilm} from './anatomy.js?v=3d-h';
+import {HOME,views} from './rig.js?v=3d-h';
 import {PALS,CMAP} from './palettes.js';
 const VISION='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs';
 let vision,fileset,film;
@@ -582,7 +582,7 @@ function preview(){
 }
 function choose(key){
   const target=views[key];
-  view=target?{cx:target[0],cy:target[1],range:target[2],yaw:key==='hand'?.98:0,pitch:0}:{...HOME};
+  view=target?{cx:target[0],cy:target[1],range:target[2],yaw:key==='hand'?0.22:0,pitch:key==='hand'?0.38:0,hand:key==='hand',cz:key==='hand'?37:0}:{...HOME};
   for(const b of regionButtons){
     b.classList.toggle('on',b.dataset.view===key);
     b.setAttribute('aria-pressed',String(b.dataset.view===key));

@@ -1,6 +1,6 @@
 // Volúmenes de referencia, no datos radiológicos. Créditos y licencias en CREDITOS.md.
 import * as T from './lib/three.module.min.js';
-import {modelPose,trackPose} from './rig.js';
+import {modelPose,trackPose} from './rig.js?v=3d-h';
 const assets=new URL('./assets/',import.meta.url);
 async function get(name,json=false) {
   const response=await fetch(new URL(name,assets));
@@ -206,7 +206,7 @@ export async function makeFilm(){
       // La cámara frontal presenta el torso como un espejo, incluido el lado del corazón.
       const reflected=live?.mirror&&pose.chest?.clone().scale(new T.Vector3(-1,1,1));
       for(const p of parts){
-        const on=p.organ?opts.organs:p.name==='skin'?opts.bones&&opts.organs:opts.bones;
+        const on=view?.hand?['handR','forearmR'].includes(p.name):p.organ?opts.organs:p.name==='skin'?opts.bones&&opts.organs:opts.bones;
         p.matrix=on?(p.organ&&p.joint==='chest'&&reflected?reflected:pose[p.joint]||(!p.detail&&pose.base)):null;
       }
       renderer.draw(parts,w,h,opts,live);
