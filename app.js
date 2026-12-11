@@ -1,10 +1,11 @@
-// RAYOS X — escáner corporal en tiempo real.
-// Arriba: cámara + HUD + rostro pixelado + puntos de pose + efectos.
-// Abajo: tu cuerpo "transparente" (rayos X) con esqueleto dibujado sobre tu pose real.
-// Todo corre en tu dispositivo con MediaPipe (PoseLandmarker + máscara de segmentación).
-import { drawAnatomy } from "./anatomy.js";
-import { FilesetResolver, PoseLandmarker } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs";
-
+// Rayos X de David Villafán. Vídeo y modelos sincronizados en el dispositivo.
+import {makeFilm} from './anatomy.js?v=3d1';
+import {HOME,views} from './rig.js';
+import {PALS,CMAP} from './palettes.js';
+const VISION='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs';
+let vision,fileset,film;
+let faceTracker,handTracker,faceData,handData,detailTs=0,active=false,starting=false,frameId=0,epoch=0;
+const cfgExtra={overlay:true,hud:false,fit:true};
 const WASM_URL = window.__WASM_URL || "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm";
 const MODEL_BASE = "https://storage.googleapis.com/mediapipe-models/pose_landmarker/";
 const MODEL_LITE = MODEL_BASE + "pose_landmarker_lite/float16/latest/pose_landmarker_lite.task";
@@ -17,32 +18,7 @@ const rgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
 const FONT = 'ui-monospace, "SF Mono", Menlo, Consolas, monospace';
 const LIME = "#c8ff1f";
 
-// ---------------------------------------------------------------- Paletas
-function makeLut(stops) {
-  const l = new Uint8Array(768);
-  for (let i = 0; i < 256; i++) {
-    const t = i / 255;
-    let k = 1;
-    while (k < stops.length - 1 && stops[k][0] < t) k++;
-    const [t0, c0] = stops[k - 1], [t1, c1] = stops[k];
-    const f = clamp((t - t0) / (t1 - t0), 0, 1);
-    for (let c = 0; c < 3; c++) l[i * 3 + c] = c0[c] + (c1[c] - c0[c]) * f;
-  }
-  return l;
-}
-const PALS = {
-  xray:    { stops: [[0, [0, 0, 0]], [.22, [14, 19, 27]], [.5, [84, 99, 116]], [.78, [186, 199, 212]], [1, [250, 252, 255]]], glow: [150, 190, 230], bloom: 0.16 },
-  neg:     { stops: [[0, [232, 236, 240]], [.4, [168, 176, 186]], [.75, [58, 64, 74]], [1, [8, 9, 12]]], glow: [30, 50, 80], bloom: 0, light: true },
-  azul:    { stops: [[0, [0, 0, 0]], [.22, [3, 20, 60]], [.5, [26, 92, 196]], [.78, [118, 208, 255]], [1, [255, 255, 255]]], glow: [67, 184, 255], bloom: 0.38 },
-  medico:  { stops: [[0, [0, 0, 0]], [.25, [0, 30, 16]], [.55, [10, 130, 66]], [.8, [120, 255, 170]], [1, [255, 255, 255]]], glow: [61, 255, 122], bloom: 0.3 },
-  ambar:   { stops: [[0, [0, 0, 0]], [.25, [36, 16, 0]], [.55, [180, 90, 10]], [.8, [255, 190, 80]], [1, [255, 250, 220]]], glow: [255, 166, 61], bloom: 0.3 },
-  termico: { stops: [[0, [0, 0, 0]], [.2, [80, 0, 10]], [.45, [230, 40, 0]], [.7, [255, 170, 0]], [1, [255, 255, 220]]], glow: [255, 90, 0], bloom: 0.3 },
-};
-for (const k in PALS) PALS[k].lut = makeLut(PALS[k].stops);
-const CMAP = makeLut([[0, [8, 0, 30]], [.25, [90, 10, 120]], [.5, [230, 40, 40]], [.75, [255, 180, 20]], [1, [255, 255, 230]]]);
-
-// ---------------------------------------------------------------- Estado
-const cfg = { auto: true, blur: false, points: true, boxes: false, glitch: false, scan: true, cmap: false, edges: false, base: true, organs: true, bones: true };
+const cfg = { ...cfgExtra, auto: true, blur: false, points: true, boxes: false, glitch: false, scan: true, cmap: false, edges: false, base: true, organs: true, bones: true };
 const PRESETS = [
   { base: 1, points: 1, blur: 0, cmap: 0, glitch: 0, edges: 0, boxes: 0 },
   { base: 1, points: 0, blur: 1, cmap: 0, glitch: 0, edges: 0, boxes: 0 },
@@ -53,7 +29,6 @@ const PRESETS = [
 ];
 let presetIdx = 0;
 const opt = { pal: "xray", tissue: 0.55, bone: 0.85, pix: 11 };
-const FX_KEYS = ["auto", "blur", "points", "boxes", "glitch", "scan", "cmap", "edges", "base", "organs", "bones"];
 
 // ---------------------------------------------------------------- DOM
 const video = $("video"), topC = $("top"), botC = $("bot");
@@ -68,8 +43,8 @@ const mk = (w = 2, h = 2, read = false) => {
 let PW = 1, PH = 1, DPR = 1, WW = 2, WH = 2, N = 4;
 let crop = { x: 0, y: 0, w: 1, h: 1 };
 let facing = "user", mirror = true;
-let denC, denG, tex, den = null, workC, wg, rgbC, rgbG, chC, chG, pixC, pixG, cmC, cmG, edC, edG, xrC, xrG, blC, blG;
-let mask, lum, ms, gw8 = 1, gh8 = 1, imgData, cmImg, edImg, xrImg;
+let workC, wg, rgbC, rgbG, chC, chG, pixC, pixG, cmC, cmG, edC, edG, xrC, xrG;
+let mask,lum,imgData,cmImg,edImg;
 const scanPat = (() => {
   const [c, g] = mk(4, 4);
   g.fillStyle = "rgba(0,0,0,.14)"; g.fillRect(0, 0, 4, 1);
@@ -89,43 +64,21 @@ function layout() {
   [chC, chG] = mk(WW, WH);
   [cmC, cmG] = mk(WW, WH);
   [edC, edG] = mk(WW, WH);
-  [xrC, xrG] = mk(WW, WH);
-  [blC, blG] = mk(Math.ceil(WW / 7), Math.ceil(WH / 7));
-  [denC, denG] = mk(WW, WH, true);
-  tex = makeTexture(WW, WH);
+  [xrC, xrG] = mk(botC.width,botC.height);
   [pixC, pixG] = mk(12, 12);
   mask = new Float32Array(N);
   lum = new Uint8Array(N);
-  gw8 = Math.ceil(WW / 8); gh8 = Math.ceil(WH / 8);
-  ms = new Float32Array(gw8 * gh8);
   imgData = null;
   cmImg = cmG.createImageData(WW, WH);
   edImg = edG.createImageData(WW, WH);
-  xrImg = xrG.createImageData(WW, WH);
   xrG.fillStyle = "#000"; xrG.fillRect(0, 0, WW, WH);
-  computeCrop();
-}
-
-// Textura trabecular del hueso (ruido suave fijo, varias escalas)
-function makeTexture(w, h) {
-  const t = new Float32Array(w * h);
-  for (const [cell, amp] of [[3, 0.5], [7, 0.35], [17, 0.25]]) {
-    const gw = Math.ceil(w / cell) + 2, gh = Math.ceil(h / cell) + 2, r = new Float32Array(gw * gh);
-    for (let i = 0; i < r.length; i++) r[i] = Math.random() * 2 - 1;
-    for (let y = 0; y < h; y++) {
-      const gy = y / cell, y0 = gy | 0, fy = gy - y0;
-      for (let x = 0; x < w; x++) {
-        const gx = x / cell, x0 = gx | 0, fx = gx - x0, a = y0 * gw + x0;
-        t[y * w + x] += amp * ((r[a] * (1 - fx) + r[a + 1] * fx) * (1 - fy) + (r[a + gw] * (1 - fx) + r[a + gw + 1] * fx) * fy);
-      }
-    }
-  }
-  return t;
+  lastVT=-1; computeCrop();
 }
 
 function computeCrop() {
   const vw = video.videoWidth || 16, vh = video.videoHeight || 9;
-  const target = PW / PH;
+  const target = WW / WH;
+  if(cfg.fit){crop={x:0,y:0,w:vw,h:vh};return;}
   if (vw / vh > target) { const cw = vh * target; crop = { x: (vw - cw) / 2, y: 0, w: cw, h: vh }; }
   else { const ch = vw / target; crop = { x: 0, y: (vh - ch) * 0.3, w: vw, h: ch }; }
 }
@@ -146,7 +99,7 @@ class OneEuro {
   }
 }
 const NL = 33;
-const filt = Array.from({ length: NL }, () => ({ x: new OneEuro(), y: new OneEuro() }));
+const filt = Array.from({ length: NL }, () => ({ x: new OneEuro(), y: new OneEuro(), z: new OneEuro(1.1,4) }));
 const lm = Array.from({ length: NL }, () => ({ x: .5, y: .5, v: 0 }));
 const Lp = Array.from({ length: NL }, () => ({ x: 0, y: 0, v: 0 })); // en px del panel
 let present = false, lastSeen = 0;
@@ -159,11 +112,12 @@ function updateLandmarks(res, now) {
       const q = l[i];
       lm[i].x = filt[i].x.f(q.x, t);
       lm[i].y = filt[i].y.f(q.y, t);
+      lm[i].z = filt[i].z.f(q.z||0,t);
       lm[i].v = lerp(lm[i].v, q.visibility ?? 1, 0.6);
     }
     present = true; lastSeen = now;
-  } else if (now - lastSeen > 350) {
-    if (present) for (const f of filt) { f.x.reset(); f.y.reset(); }
+  } else if (now - lastSeen > 180) {
+    if (present) for (const f of filt) { f.x.reset(); f.y.reset(); f.z.reset(); }
     present = false;
     for (const q of lm) q.v *= 0.8;
   }
@@ -186,19 +140,54 @@ async function startCamera() {
   computeCrop();
 }
 
-async function loadModel(forceCpu = false) {
-  const fileset = await FilesetResolver.forVisionTasks(WASM_URL);
-  const coarse = matchMedia("(pointer: coarse)").matches;
-  const make = (delegate, model) => PoseLandmarker.createFromOptions(fileset, {
-    baseOptions: { modelAssetPath: model, delegate },
-    runningMode: "VIDEO", numPoses: 1, outputSegmentationMasks: true,
-    minPoseDetectionConfidence: 0.5, minPosePresenceConfidence: 0.5, minTrackingConfidence: 0.5,
+async function loadModel(forceCpu=false) {
+  vision??=await import(VISION);
+  fileset??=await vision.FilesetResolver.forVisionTasks(WASM_URL);
+  const coarse=matchMedia('(pointer: coarse)').matches;
+  const make=(delegate,model)=>vision.PoseLandmarker.createFromOptions(fileset,{
+    baseOptions:{modelAssetPath:model,delegate},runningMode:'VIDEO',numPoses:1,outputSegmentationMasks:true,
+    minPoseDetectionConfidence:.46,minPosePresenceConfidence:.46,minTrackingConfidence:.48
   });
-  const model = coarse ? MODEL_LITE : MODEL_FULL;
-  try { if (forceCpu || location.search.includes("cpu")) throw new Error("CPU forzado"); pose = await make("GPU", model); }
-  catch (e) { console.warn("Usando CPU:", e.message); const old = pose; pose = await make("CPU", MODEL_LITE); if (old && old !== pose) try { old.close(); } catch (_) {} }
+  const prev=pose;
+  if(!forceCpu&&film.accelerated&&!location.search.includes('cpu')){
+    try{pose=await make('GPU',coarse?MODEL_LITE:MODEL_FULL)}
+    catch{pose=await make('CPU',MODEL_LITE)}
+  }else pose=await make('CPU',MODEL_LITE);
+  if(prev&&prev!==pose)prev.close();
 }
-
+let loadingDetails=false;
+async function loadDetails(){
+  if(loadingDetails)return;
+  loadingDetails=true;
+  const task=(name,klass,options)=>klass.createFromOptions(fileset,{
+    baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/'+name+'/'+name+'/float16/1/'+name+'.task',delegate:'CPU'},
+    runningMode:'VIDEO',...options
+  });
+  try{
+    if(!faceTracker)faceTracker=await task('face_landmarker',vision.FaceLandmarker,{numFaces:1,outputFacialTransformationMatrixes:true});
+  }catch(error){console.warn('Seguimiento facial por postura',error)}
+  try{
+    if(!handTracker)handTracker=await task('hand_landmarker',vision.HandLandmarker,{numHands:2});
+  }catch(error){console.warn('Seguimiento de manos por postura',error)}
+  loadingDetails=false;
+}
+function details(ts){
+  if(!present){faceData=handData=null;return}
+  const nearFace=lm[7].v>.4&&Math.hypot((lm[7].x-lm[8].x)*WW,(lm[7].y-lm[8].y)*WH)>40;
+  const nearHands=cfg.bones&&[15,16].some(i=>lm[i].v>.45&&lm[i].x>0&&lm[i].x<1&&lm[i].y>0&&lm[i].y<1);
+  if(!nearFace)faceData=null;
+  if(!nearHands)handData=null;
+  if(ts-detailTs<45)return;
+  detailTs=ts;
+  try{if(nearFace&&faceTracker)faceData=faceTracker.detectForVideo(workC,ts)}
+  catch{faceTracker.close();faceTracker=faceData=null}
+  try{if(nearHands&&handTracker)handData=handTracker.detectForVideo(workC,ts)}
+  catch{handTracker.close();handTracker=handData=null}
+}
+function renderOptions(){
+  const pal=PALS[opt.pal];
+  return {...opt,...cfg,lut:pal.lut,light:pal.light};
+}
 // ---------------------------------------------------------------- Procesamiento por cuadro
 let lastVT = -1, lastTs = 0, frameNo = 0, meanLum = 128, inkDark = true;
 let bbox = null, poseConf = 0, noMaskFrames = 0, cpuTried = false;
@@ -207,7 +196,10 @@ let fpsCount = 0, fpsT = performance.now(), fps = 0;
 function grab(now) {
   wg.save();
   if (mirror) { wg.translate(WW, 0); wg.scale(-1, 1); }
-  wg.drawImage(video, crop.x, crop.y, crop.w, crop.h, 0, 0, WW, WH);
+  const scale=cfg.fit?Math.min(WW/crop.w,WH/crop.h):0;
+  const dw=cfg.fit?crop.w*scale:WW,dh=cfg.fit?crop.h*scale:WH;
+  wg.fillStyle='#000';wg.fillRect(0,0,WW,WH);
+  wg.drawImage(video,crop.x,crop.y,crop.w,crop.h,(WW-dw)*.5,(WH-dh)*.5,dw,dh);
   wg.restore();
   imgData = wg.getImageData(0, 0, WW, WH);
 
@@ -231,22 +223,22 @@ function grab(now) {
   });
   if (!gotMask) for (let i = 0; i < N; i++) mask[i] *= 0.6;
 
-  // Mapa de densidad anatómica (mismo cuadro que la máscara → todo queda alineado)
   toPx();
-  denG.setTransform(1, 0, 0, 1, 0, 0);
-  denG.globalCompositeOperation = "source-over";
-  denG.fillStyle = "#000"; denG.fillRect(0, 0, WW, WH);
-  if (present) {
-    denG.setTransform(WW / PW, 0, 0, WH / PH, 0, 0);
-    drawAnatomy(denG, Lp, { bones: cfg.bones, organs: cfg.organs, mirror, t: now / 1000 });
-    den = denG.getImageData(0, 0, WW, WH).data;
-  } else den = null;
-
+  details(ts);
+  if(present&&!gotMask)noMaskFrames++;else noMaskFrames=0;
+  if(noMaskFrames>25&&!cpuTried){cpuTried=true;loadModel(true).catch(console.warn)}
   buildLayers();
-  frameNo++; fpsCount++;
-  if (present && !bbox && !cpuTried && ++noMaskFrames > 60) { cpuTried = true; loadModel(true).catch(() => {}); }
-  if (bbox) noMaskFrames = 0;
-  if (now - fpsT > 1000) { fps = fpsCount * 1000 / (now - fpsT); fpsCount = 0; fpsT = now; $("fps").textContent = fps.toFixed(0) + " fps"; }
+  let x0=WW,x1=0,y0=WH,y1=0,count=0;
+  for(let y=0;y<WH;y+=2)for(let x=0;x<WW;x+=2){
+    if(mask[y*WW+x]>.5){x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);count++}
+  }
+  bbox=count>N*.001?{x0:x0/WW,x1:x1/WW,y0:y0/WH,y1:y1/WH}:null;
+  film.draw(xrC,renderOptions(),null,{src:workC,mask,mirror,pixels:imgData.data,points:present?lm:[],face:faceData,hands:handData});
+  frameNo++;fpsCount++;
+  if(now-fpsT>1000){
+    fps=fpsCount*1000/(now-fpsT);fpsCount=0;fpsT=now;
+    $('fps').textContent=fps.toFixed(0)+' fps · '+(film.accelerated?'WebGL 2':'CPU')+(present?'':' · Buscando postura');
+  }
 }
 
 function buildLayers() {
@@ -279,48 +271,6 @@ function buildLayers() {
     edG.putImageData(edImg, 0, 0);
   }
 
-  // 3) rayos X: densidad del cuerpo a partir de la máscara
-  const B = 8;
-  ms.fill(0);
-  for (let y = 0; y < h; y++) {
-    const row = ((y / B) | 0) * gw8, yi = y * w;
-    for (let x = 0; x < w; x++) ms[row + ((x / B) | 0)] += mask[yi + x];
-  }
-  for (let i = 0; i < ms.length; i++) ms[i] /= B * B;
-
-  const lut = PALS[opt.pal].lut, o = xrImg.data, tis = opt.tissue;
-  let x0 = w, x1 = 0, y0 = h, y1 = 0, cnt = 0;
-  const fr = Math.imul(frameNo, 7919) & 0xfffff;
-  for (let y = 0; y < h; y++) {
-    const gy = clamp(y / B - 0.5, 0, gh8 - 1.001), gy0 = gy | 0, fy = gy - gy0;
-    for (let x = 0; x < w; x++) {
-      const i = y * w + x, m = mask[i];
-      let rim = 0;
-      if (x > 3 && x < w - 4 && y > 3 && y < h - 4) {
-        rim = Math.min(1, (Math.abs(mask[i + 3] - mask[i - 3]) + Math.abs(mask[i + 3 * w] - mask[i - 3 * w])) * 1.7);
-      }
-      let v = 0;
-      if (m > 0.02 || rim > 0.02 || (den && den[i * 4] > 0)) {
-        const gx = clamp(x / B - 0.5, 0, gw8 - 1.001), gx0 = gx | 0, fx = gx - gx0;
-        const a = gy0 * gw8 + gx0;
-        const T = (ms[a] * (1 - fx) + ms[a + 1] * fx) * (1 - fy) + (ms[a + gw8] * (1 - fx) + ms[a + gw8 + 1] * fx) * fy;
-        // Tejido blando: proporcional al grosor del cuerpo (más denso al centro)
-        let Dn = m * (0.12 + 0.62 * T) * tis;
-        if (den) {
-          const j4 = i * 4, air = den[j4 + 1] / 255, sft = den[j4 + 2] / 255, bon = den[j4] / 255;
-          Dn = Dn * (1 - 0.8 * air) + sft * 0.32 * m * tis;
-          Dn += bon * (0.82 + 0.28 * tex[i]) * 1.25 * (0.35 + 0.65 * m);
-        }
-        const n = (Math.imul((i + fr) | 0, 2654435761) >>> 24) / 255 - 0.5;
-        v = 1 - Math.exp(-2.1 * Dn) + rim * 0.1 + n * 0.045 * (0.3 + m);
-        if (m > 0.5) { cnt++; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
-      }
-      const k = clamp(v, 0, 1) * 255 | 0, j = i * 4;
-      o[j] = lut[k * 3]; o[j + 1] = lut[k * 3 + 1]; o[j + 2] = lut[k * 3 + 2]; o[j + 3] = 255;
-    }
-  }
-  xrG.putImageData(xrImg, 0, 0);
-  bbox = cnt > N * 0.01 ? { x0: x0 / w, x1: x1 / w, y0: y0 / h, y1: y1 / h } : null;
 }
 
 // ---------------------------------------------------------------- Utilidades de dibujo
@@ -351,7 +301,7 @@ let smFace = null;
 const LABELS = ["INDEX 001   →   FACE", "FACE   →   ISOLATION"];
 const TOP_PTS = [0, 2, 5, 7, 8, 11, 12, 13, 14, 15, 16];
 const TOP_LINES = [[8, 5], [5, 0], [0, 2], [2, 7], [12, 11], [12, 14], [14, 16], [11, 13], [13, 15]];
-let hudT = 0, gpu = 1800;
+
 
 function keypoints(g, sizeK) {
   g.lineWidth = 1; g.strokeStyle = "rgba(200,255,31,.6)";
@@ -458,11 +408,10 @@ function drawTop(now) {
   }
 
   // HUD
-  if (now - hudT > 140) { hudT = now; gpu = 1780 + ((Math.random() * 30) | 0); }
   const c = ink(), pad = fs * 1.0, lh = fs * 1.5;
-  const conf = present ? (0.86 + Math.min(0.04, (poseConf - 0.9) * 0.4 + 0.02)).toFixed(3) : "0.000";
+  const conf = present ? poseConf.toFixed(3) : "0.000";
   const fx = smFace ? (smFace.cx / PW).toFixed(3) : "-.---", fy = smFace ? (smFace.cy / PH).toFixed(3) : "-.---";
-  txt(g, "GPU USAGE", pad, pad, "left", c, fs); txt(g, `[ ${gpu}  /  5402 ]`, pad, pad + lh, "left", c, fs);
+  txt(g, "VIDEO INPUT", pad, pad, "left", c, fs); txt(g, `[ ${video.videoWidth} × ${video.videoHeight} ]`, pad, pad + lh, "left", c, fs);
   txt(g, "ENTITY STATUS", PW - pad, pad, "right", c, fs); txt(g, present ? "[ ARTIFICIAL ]" : "[ NO SIGNAL ]", PW - pad, pad + lh, "right", c, fs);
   const my = PH * 0.5 - lh * 1.5;
   txt(g, "FACE ISOLATION", pad, my, "left", c, fs);
@@ -493,11 +442,7 @@ function drawBottom(now) {
   g.globalAlpha = 1; g.globalCompositeOperation = "source-over"; g.imageSmoothingEnabled = true; g.lineCap = "round"; g.lineJoin = "round";
   g.drawImage(xrC, 0, 0, PW, PH);
 
-  // Resplandor (versión pequeña de la imagen, ampliada)
-  blG.drawImage(xrC, 0, 0, blC.width, blC.height);
-  if (pal.bloom) { g.globalCompositeOperation = "lighter"; g.globalAlpha = pal.bloom; g.drawImage(blC, 0, 0, PW, PH); g.globalAlpha = 1; }
-  g.globalCompositeOperation = "source-over";
-
+  if(cfg.hud){
   // Cuadrícula
   const cell = PW / 9;
   g.strokeStyle = pal.light ? "rgba(0,0,0,.14)" : "rgba(255,255,255,.14)"; g.lineWidth = 1; g.beginPath();
@@ -505,6 +450,7 @@ function drawBottom(now) {
   for (let y = cell * 0.9; y < PH; y += cell) { g.moveTo(0, Math.round(y) + .5); g.lineTo(PW, Math.round(y) + .5); }
   g.stroke();
 
+  }
   g.globalCompositeOperation = pal.light ? "source-over" : "lighter";
   if (cfg.scan) {
     const sy = (((now / 3400) + 0.4) % 1) * (PH + 120) - 60;
@@ -514,6 +460,7 @@ function drawBottom(now) {
     g.fillStyle = rgba(pal.glow, 0.45); g.fillRect(0, sy, PW, 1);
   }
   g.globalCompositeOperation = "source-over";
+  if(!cfg.hud)return;
   if (cfg.points && present) keypoints(g, 1);
 
   // Etiquetas del fondo
@@ -527,26 +474,54 @@ function drawBottom(now) {
   }
 }
 
-// ---------------------------------------------------------------- Bucle
-function tick(now) {
-  requestAnimationFrame(tick);
-  if (!pose || video.readyState < 2) return;
-  if (video.currentTime !== lastVT) { lastVT = video.currentTime; grab(now); }
-  if (!imgData) return;
-  toPx();
-  drawTop(now);
-  drawBottom(now);
-}
 
+function tick(now){
+  if(!active)return;
+  if(pose&&video.readyState>=2&&video.currentTime!==lastVT){
+    lastVT=video.currentTime;
+    try{
+      grab(now);drawTop(now);drawBottom(now);
+    }catch(error){
+      console.error(error);
+      stopCamera('Se interrumpió el procesamiento. Vuelve a activar la cámara.');
+      return;
+    }
+  }
+  frameId=requestAnimationFrame(tick);
+}
+function clearTracking(){
+  for(const f of filt){f.x.reset();f.y.reset();f.z.reset()}
+  for(const p of lm)p.v=0;
+  mask?.fill(0);smFace=faceData=handData=null;
+  present=false;lastSeen=0;lastVT=-1;fpsT=performance.now();fpsCount=0;
+}
+function togglePanel(open){
+  $('panel').hidden=!open;
+  $('gear').setAttribute('aria-expanded',String(open));
+}
+function release(){
+  stream?.getTracks().forEach(t=>t.stop());
+  video.srcObject=null;stream=null;
+}
+function stopCamera(msg){
+  active=false;starting=false;epoch++;
+  cancelAnimationFrame(frameId);
+  release();clearTracking();togglePanel(false);
+  $('gear').hidden=$('stage').hidden=true;
+  $('intro').hidden=false;
+  startBtn.disabled=false;statusEl.textContent=msg||'Cámara apagada.';
+  preview();
+}
 // ---------------------------------------------------------------- Interfaz
 const chipEls = [...document.querySelectorAll(".chip")];
-function refreshChips() { for (const c of chipEls) c.classList.toggle("on", !!cfg[c.dataset.fx]); }
+function refreshChips() { for(const c of chipEls){c.classList.toggle("on",!!cfg[c.dataset.fx]);c.setAttribute("aria-pressed",String(!!cfg[c.dataset.fx]))} }
 function applyPreset(i) { Object.assign(cfg, Object.fromEntries(Object.entries(PRESETS[i]).map(([k, v]) => [k, !!v]))); refreshChips(); }
-setInterval(() => { if (cfg.auto) { presetIdx = (presetIdx + 1) % PRESETS.length; applyPreset(presetIdx); } }, 3800);
+setInterval(() => { if (active && cfg.auto) { presetIdx = (presetIdx + 1) % PRESETS.length; applyPreset(presetIdx); } }, 3800);
 
 for (const c of chipEls) c.addEventListener("click", () => {
   const k = c.dataset.fx;
   cfg[k] = !cfg[k];
+  if(k==="fit"){clearTracking();computeCrop()}
   if (k === "auto") { if (cfg.auto) applyPreset(presetIdx); }
   else if (["blur", "points", "boxes", "glitch", "cmap", "edges", "base"].includes(k)) cfg.auto = false;
   refreshChips();
@@ -555,11 +530,24 @@ $("palette").addEventListener("change", (e) => { opt.pal = e.target.value; });
 $("tissue").addEventListener("input", (e) => { opt.tissue = +e.target.value / 100; });
 $("bone").addEventListener("input", (e) => { opt.bone = +e.target.value / 100; });
 $("pix").addEventListener("input", (e) => { opt.pix = +e.target.value; });
-$("gear").addEventListener("click", () => { $("panel").hidden = !$("panel").hidden; });
-$("flip").addEventListener("click", async () => {
-  facing = facing === "user" ? "environment" : "user";
-  try { await startCamera(); for (const f of filt) { f.x.reset(); f.y.reset(); } } catch (e) { facing = facing === "user" ? "environment" : "user"; await startCamera().catch(() => {}); }
-});
+
+$('gear').onclick=()=>togglePanel($('panel').hidden);
+$('close').onclick=()=>togglePanel(false);
+$('stop').onclick=()=>stopCamera();
+$('stage').onclick=()=>togglePanel(false);
+window.addEventListener('keydown',e=>{if(e.key==='Escape')togglePanel(false)});
+$('flip').onclick=async()=>{
+  const previous=facing,session=epoch;
+  $('flip').disabled=true;facing=previous==='user'?'environment':'user';
+  try{await startCamera()}
+  catch{
+    facing=previous;
+    if(active)try{await startCamera()}catch{stopCamera('No se pudo cambiar de cámara.')}
+  }finally{
+    if(!active||session!==epoch)release();
+    clearTracking();$('flip').disabled=false;
+  }
+};
 if (!document.documentElement.requestFullscreen) $("full").hidden = true;
 $("full").addEventListener("click", () => { document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen().catch(() => {}); });
 $("shot").addEventListener("click", () => {
@@ -573,25 +561,96 @@ $("shot").addEventListener("click", () => {
   }, "image/png");
 });
 
-let resizeT = 0;
-addEventListener("resize", () => { clearTimeout(resizeT); resizeT = setTimeout(() => { layout(); }, 120); });
 
-const startBtn = $("start"), statusEl = $("status");
-startBtn.addEventListener("click", async () => {
-  startBtn.disabled = true;
-  try {
-    statusEl.textContent = "Pidiendo acceso a la cámara…";
-    await startCamera();
-    statusEl.textContent = "Cargando modelo de pose (unos segundos)…";
-    layout();
-    await loadModel();
-    $("intro").hidden = true; $("gear").hidden = false; $("panel").hidden = true;
-    refreshChips(); layout();
-    requestAnimationFrame(tick);
-  } catch (e) {
-    console.error(e);
-    statusEl.textContent = "No se pudo iniciar: " + (e && e.message ? e.message : e);
-    startBtn.disabled = false;
+const startBtn=$('start'),statusEl=$('status'),atlas=$('atlas'),modelState=$('modelState');
+let view={...HOME},drag,requested=false,loadFilm;
+const regionButtons=[...document.querySelectorAll('[data-view]')];
+function preview(){
+  if(requested||!film||active)return;
+  requested=true;
+  requestAnimationFrame(()=>{
+    requested=false;
+    if(active)return;
+    const box=atlas.getBoundingClientRect(),dpr=Math.min(2,devicePixelRatio||1);
+    const w=Math.round(box.width*dpr),h=Math.round(box.height*dpr);
+    if(!w||!h)return;
+    if(atlas.width!==w||atlas.height!==h){atlas.width=w;atlas.height=h}
+    const margin=(document.querySelector('.choices').offsetHeight+28)*dpr;
+    film.draw(atlas,{...renderOptions(),bones:true,organs:true,lut:PALS.xray.lut,light:false,bone:.85,tissue:.55},
+      {...view,margin:Math.min(h*.32,margin),top:Math.min(h*.12,32*dpr)});
+  });
+}
+function choose(key){
+  const target=views[key];
+  view=target?{cx:target[0],cy:target[1],range:target[2],yaw:key==='hand'?.98:0,pitch:0}:{...HOME};
+  for(const b of regionButtons){
+    b.classList.toggle('on',b.dataset.view===key);
+    b.setAttribute('aria-pressed',String(b.dataset.view===key));
   }
-});
+  preview();
+}
+for(const b of regionButtons)b.onclick=()=>choose(b.dataset.view);
+function zoom(factor){view.range=clamp(view.range*factor,95,2360);preview()}
+$('plus').onclick=()=>zoom(.8);$('minus').onclick=()=>zoom(1.25);$('reset').onclick=()=>choose('');
+atlas.onpointerdown=e=>{
+  atlas.setPointerCapture(e.pointerId);
+  drag={id:e.pointerId,x:e.clientX,y:e.clientY,yaw:view.yaw,pitch:view.pitch};
+};
+atlas.onpointermove=e=>{
+  if(!drag||drag.id!==e.pointerId)return;
+  view.yaw=drag.yaw+(e.clientX-drag.x)*5/atlas.clientWidth;
+  view.pitch=clamp(drag.pitch+(e.clientY-drag.y)*3/atlas.clientHeight,-1.45,1.45);
+  preview();
+};
+atlas.onlostpointercapture=()=>{drag=null};
+atlas.onwheel=e=>{e.preventDefault();zoom(Math.exp(clamp(e.deltaY*.002,-.3,.3)))};
+atlas.onkeydown=e=>{
+  if(e.key==='ArrowLeft')view.yaw-=.15;
+  else if(e.key==='ArrowRight')view.yaw+=.15;
+  else if(e.key==='ArrowUp')zoom(.85);
+  else if(e.key==='ArrowDown')zoom(1.18);
+  else return;
+  e.preventDefault();preview();
+};
+function init(){
+  if(!loadFilm){
+    modelState.textContent='Cargando modelo 3D…';
+    loadFilm=makeFilm().then(f=>{
+      film=f;modelState.textContent='3D · Arrastra para girar';preview();return film;
+    }).catch(e=>{loadFilm=null;modelState.textContent='Error de carga · Reintentar';console.error(e);throw e});
+  }
+  return loadFilm;
+}
+atlas.addEventListener('click',()=>{if(!film)init().catch(()=>{})});
+let resizeT=0;
+addEventListener('resize',()=>{clearTimeout(resizeT);resizeT=setTimeout(()=>{if(active)layout();else preview()},110)});
+video.addEventListener('resize',()=>{if(active&&video.videoWidth)computeCrop()});
+addEventListener('pagehide',()=>{if(active||starting)stopCamera()});
+startBtn.onclick=async()=>{
+  if(starting||active)return;
+  const session=++epoch;starting=true;startBtn.disabled=true;
+  try{
+    statusEl.textContent='Pidiendo acceso a la cámara…';
+    await startCamera();
+    if(session!==epoch){release();return}
+    statusEl.textContent='Preparando el modelo 3D y el seguimiento…';
+    await init();
+    if(!pose)await loadModel();
+    if(session!==epoch){release();return}
+    active=true;starting=false;
+    $('intro').hidden=true;$('gear').hidden=$('stage').hidden=false;
+    refreshChips();layout();clearTracking();togglePanel(false);
+    frameId=requestAnimationFrame(tick);
+    loadDetails().catch(console.warn);
+  }catch(e){
+    console.error(e);
+    const msg=e.name==='NotAllowedError'?'Permite el acceso a la cámara en el navegador.':
+      e.name==='NotFoundError'?'No se encontró una cámara. Puedes explorar el modelo 3D.':
+      'No se pudo iniciar la cámara o el seguimiento. Comprueba la conexión e inténtalo de nuevo.';
+    stopCamera(msg);
+  }
+};
 refreshChips();
+choose(location.hash==='#cuerpo'?'full':'');
+addEventListener('hashchange',()=>choose(location.hash==='#cuerpo'?'full':''));
+init().catch(()=>{statusEl.textContent='Toca el visor para volver a cargar el modelo.'});
