@@ -2,6 +2,7 @@
 import {makeFilm} from './anatomy.js?v=fx2';
 import {HOME,views} from './rig.js?v=3d-h';
 import {PALS,CMAP} from './palettes.js?v=fx2';
+import {setupRecording,composeCamera} from './recording.js?v=rec1';
 const VISION='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs';
 let vision,fileset,film;
 let faceTracker,handTracker,faceData,handData,detailTs=0,active=false,starting=false,frameId=0,epoch=0;
@@ -40,6 +41,7 @@ const mk = (w = 2, h = 2, read = false) => {
 };
 
 // ---------------------------------------------------------------- Geometría / buffers
+let recordingSize = null;
 let PW = 1, PH = 1, DPR = 1, WW = 2, WH = 2, N = 4;
 let crop = { x: 0, y: 0, w: 1, h: 1 };
 let facing = "user", mirror = true;
@@ -55,8 +57,14 @@ function layout() {
   const r1 = topC.getBoundingClientRect();
   PW = Math.max(120, Math.round(r1.width)); PH = Math.max(120, Math.round(r1.height));
   DPR = Math.min(window.devicePixelRatio || 1, 2);
+  // Cada vista ocupa la mitad exacta de la salida HD durante la grabación.
+  if (recordingSize) {
+    PW = recordingSize.vertical ? 360 : 320;
+    PH = recordingSize.vertical ? 320 : 360;
+    DPR = 2;
+  }
   for (const c of [topC, botC]) { c.width = Math.round(PW * DPR); c.height = Math.round(PH * DPR); }
-  WW = PW > 800 ? 560 : 480;
+  WW = recordingSize ? PW * DPR : PW > 800 ? 560 : 480;
   WH = clamp(Math.round(WW * PH / PW), 200, 760);
   N = WW * WH;
   [workC, wg] = mk(WW, WH, true);
@@ -496,12 +504,18 @@ function drawBottom(now) {
 }
 
 
+function renderLive(now){
+  const firstFrame=!imgData;
+  grab(now);drawTop(now);drawBottom(now);
+  if(firstFrame)movies.sync();
+  movies.frame();
+}
 function tick(now){
   if(!active)return;
   if(pose&&video.readyState>=2&&video.currentTime!==lastVT){
     lastVT=video.currentTime;
     try{
-      grab(now);drawTop(now);drawBottom(now);
+      renderLive(now);
     }catch(error){
       console.error(error);
       stopCamera('Se interrumpió el procesamiento. Vuelve a activar la cámara.');
@@ -527,12 +541,14 @@ function release(){
   video.srcObject=null;stream=null;
 }
 function stopCamera(msg){
+  movies.stop();
   active=false;starting=false;epoch++;
   cancelAnimationFrame(frameId);
   release();clearTracking();togglePanel(false);
   $('gear').hidden=$('stage').hidden=true;
   $('intro').hidden=false;
-  startBtn.disabled=false;statusEl.textContent=msg||'Cámara apagada.';
+  movies.moveBar();
+  startBtn.disabled=movies.busy;statusEl.textContent=msg||'Cámara apagada.';
   preview();
 }
 // ---------------------------------------------------------------- Interfaz
@@ -598,12 +614,20 @@ $("shot").addEventListener("click", () => {
 const startBtn=$('start'),statusEl=$('status'),atlas=$('atlas'),modelState=$('modelState');
 let view={...HOME},drag,requested=false,loadFilm;
 const regionButtons=[...document.querySelectorAll('[data-view]')];
+function drawModelFrame(){
+  const {width,height}=recordingSize;
+  if(atlas.width!==width||atlas.height!==height){atlas.width=width;atlas.height=height}
+  film.draw(atlas,renderOptions(),{...view,margin:0,top:0});
+}
 function preview(){
   if(requested||!film||active)return;
   requested=true;
   requestAnimationFrame(()=>{
     requested=false;
     if(active)return;
+    if(recordingSize){
+      drawModelFrame();movies.frame();return;
+    }
     const box=atlas.getBoundingClientRect(),dpr=Math.min(2,devicePixelRatio||1);
     const w=Math.round(box.width*dpr),h=Math.round(box.height*dpr);
     if(!w||!h)return;
@@ -649,19 +673,19 @@ function init(){
   if(!loadFilm){
     modelState.textContent='Cargando modelo 3D…';
     loadFilm=makeFilm().then(f=>{
-      film=f;modelState.textContent='3D · Arrastra para girar';preview();return film;
+      film=f;movies.sync();modelState.textContent='3D · Arrastra para girar';preview();return film;
     }).catch(e=>{loadFilm=null;modelState.textContent='Error de carga · Reintentar';console.error(e);throw e});
   }
   return loadFilm;
 }
 atlas.addEventListener('click',()=>{if(!film)init().catch(()=>{})});
 let resizeT=0;
-addEventListener('resize',()=>{clearTimeout(resizeT);resizeT=setTimeout(()=>{if(active)layout();else preview()},110)});
+addEventListener('resize',()=>{clearTimeout(resizeT);resizeT=setTimeout(()=>{if(!active)preview();else if(recordingSize)computeCrop();else layout()},110)});
 video.addEventListener('resize',()=>{if(active&&video.videoWidth)computeCrop()});
 addEventListener('pagehide',()=>{if(active||starting)stopCamera()});
 startBtn.onclick=async()=>{
-  if(starting||active)return;
-  const session=++epoch;starting=true;startBtn.disabled=true;
+  if(starting||active||movies.busy)return;
+  const session=++epoch;starting=true;startBtn.disabled=true;movies.sync();
   try{
     statusEl.textContent='Pidiendo acceso a la cámara…';
     await startCamera();
@@ -672,7 +696,7 @@ startBtn.onclick=async()=>{
     if(session!==epoch){release();return}
     active=true;starting=false;
     $('intro').hidden=true;$('gear').hidden=$('stage').hidden=false;
-    refreshChips();layout();clearTracking();togglePanel(false);
+    refreshChips();layout();clearTracking();togglePanel(false);movies.moveBar();
     frameId=requestAnimationFrame(tick);
     loadDetails().catch(console.warn);
   }catch(e){
@@ -683,6 +707,28 @@ startBtn.onclick=async()=>{
     stopCamera(msg);
   }
 };
+const movies=setupRecording({
+  cameraOn:()=>active,
+  ready:()=>!starting&&!!film&&(!active||!!imgData),
+  closePanel:()=>togglePanel(false),
+  onBusy:busy=>{startBtn.disabled=busy||starting},
+  onLock(size){
+    if(recordingSize===size)return;
+    recordingSize=size;
+    if(active){
+      layout();clearTracking();
+      if(size)renderLive(performance.now());
+    }else{
+      atlas.classList.toggle('recording',!!size);
+      if(size)drawModelFrame();
+      else preview();
+    }
+  },
+  draw(ctx,size,isCamera){
+    if(isCamera)composeCamera(ctx,topC,botC,size);
+    else ctx.drawImage(atlas,0,0);
+  }
+});
 refreshChips();
 choose(location.hash==='#cuerpo'?'full':'');
 addEventListener('hashchange',()=>choose(location.hash==='#cuerpo'?'full':''));

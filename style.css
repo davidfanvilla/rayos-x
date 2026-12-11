@@ -97,3 +97,75 @@ figure{height:92dvh;min-height:305px}.footer{padding:8px 0;font-size:11px}.foote
 .panel__body:has(.level input:active){background:transparent;backdrop-filter:none;-webkit-backdrop-filter:none;border-color:transparent}
 .panel__body:has(.level input:active) :is(.title,.chips,.panel__row,h2,label:not(:has(input:active))){visibility:hidden}
 .panel__body .level:has(input:active){background:#040b12eb;border-radius:10px;box-shadow:0 0 0 8px #040b12eb}
+
+/* Una misma barra para el modelo y la cámara. Solo los lienzos pasan al video. */
+#modelTools{grid-column:1/-1;min-width:0}
+#movieTools{position:relative;max-width:100%;color:var(--ink)}
+.movieRow,.clipActions,#clip header{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.movieRow select,.movieRow button,#clipClose,#clipShare,#clipSave{
+  font:600 13px/1.2 system-ui,sans-serif;min-height:42px;padding:0 14px;
+  background:#0d1924;border:1px solid #35485b;border-radius:24px;color:var(--ink);
+}
+.movieRow select{cursor:pointer;padding:0 6px 0 10px;font-weight:500;max-width:145px}
+.movieRow button,#clipClose,#clipShare,#clipSave{display:inline-flex;align-items:center;justify-content:center;gap:8px}
+.movieRow button:hover,.movieRow select:hover,#clipClose:hover,#clipShare:hover{border-color:var(--blue)}
+#movieMic,#lastClip,#clipClose{padding:0;width:42px}
+#movieMic[aria-pressed=true]{color:var(--lime);border-color:var(--lime)}
+#movieMic[aria-pressed=true] .micSlash{display:none}
+#movieMic[aria-pressed=false] .micSlash{stroke:#ff8979;stroke-width:2.7}
+#movieRecord{font-variant-numeric:tabular-nums;border-color:#834956;white-space:nowrap}
+#movieRecord i{width:11px;height:11px;border-radius:50%;background:#ff5565}
+#movieRecord:hover,#movieTools[data-recording=true] #movieRecord{background:#4d1622;border-color:#ff6375}
+#movieTools[data-recording=true] #movieRecord i{border-radius:2px}
+#movieStatus,#clipNote{color:#c1d6e6;font-size:13px;margin:9px 0 0;line-height:1.45}
+#liveTools{position:fixed;z-index:5;bottom:max(12px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 16px);border-radius:25px;padding:5px;background:#030b12dc;box-shadow:0 4px 20px #0005}
+#liveTools .movieRow{justify-content:center}
+#liveTools #movieStatus{position:absolute;bottom:100%;width:100%;background:#091622ee;padding:10px;border-radius:12px;margin-bottom:12px}
+.stage canvas{object-fit:contain}
+#clip{width:min(92vw,600px);max-height:92vh;max-height:92dvh;overflow:auto;padding:18px;border-radius:20px;background:#07111b;color:var(--ink);border:1px solid #33495b;box-shadow:0 20px 80px #0008}
+#clip:not([open]){display:none}
+#clip::backdrop{background:#01070ddd}
+#clip header{justify-content:space-between;margin-bottom:14px}
+#clipTitle{font-size:21px;letter-spacing:-.035em;line-height:1.2;margin:0 0 5px}
+#clipInfo{font:12px/1.5 ui-monospace,monospace;color:var(--blue)}
+#clipClose{font-size:24px}
+#clipVideo{display:block;margin:auto;object-fit:contain;width:100%;height:auto;max-height:56vh;max-height:56dvh;min-height:120px;border-radius:12px;background:black}
+.clipActions{margin-top:16px}
+#clipSave,#clipShare{flex:1 1 auto;text-decoration:none;font-size:14px}
+#clipSave{background:var(--lime);color:#111b06;border-color:var(--lime)}
+#clipNote{text-align:center}
+@media(max-width:970px){
+  .movieRow{gap:5px}
+  .movieRow select,.movieRow button{font-size:12px;min-height:40px}
+  .movieRow select{max-width:126px;padding-left:6px}
+  .movieRow button{padding:0 10px;gap:6px}
+  #movieMic,#lastClip{width:38px}
+}
+@media(max-width:780px) and (orientation:portrait){
+  #modelTools{grid-row:5}
+  #modelTools .movieRow{justify-content:space-between}
+  #modelTools .movieRow select{flex:1}
+  #modelTools #movieRecord{flex:1}
+}
+@media(max-width:370px){
+  #movieTools .movieRow select{max-width:111px}
+  .movieRow button{font-size:11px;padding:0 8px}
+  #movieMic,#lastClip{width:34px}
+  #clip{padding:12px}
+  #clipInfo{max-width:177px}
+}
+@media(max-height:565px) and (orientation:landscape){
+  #clip{max-height:96dvh;padding:10px 16px}
+  #clip header{margin-bottom:6px}
+  #clipVideo{max-height:calc(96dvh - 157px)}
+  .clipActions,#clipNote{margin-top:6px}
+  #clipTitle{font-size:17px;margin:0}
+  #clipNote{font-size:11px}
+  #status{min-height:0;margin-bottom:8px}
+  #liveTools{bottom:max(6px,env(safe-area-inset-bottom))}
+}
+
+#atlas.recording{object-fit:contain;padding:40px 0 74px;background:#010409}
+@media (max-width:550px),(max-height:550px){
+  #atlas.recording{padding:31px 0 80px}
+}
