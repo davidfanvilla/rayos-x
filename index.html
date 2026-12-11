@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#04090e">
   <title>Rayos X 3D · David Villafán</title>
   <meta name="description" content="Explora el esqueleto humano en 3D y prueba el efecto de rayos X con tu cámara.">
-  <link rel="stylesheet" href="./style.css?v=3d1">
+  <link rel="stylesheet" href="./style.css?v=fx2">
 </head>
 <body>
   <video id="video" playsinline muted autoplay></video>
@@ -26,7 +26,7 @@
       <figure id="viewer">
         <canvas id="atlas" aria-label="Modelo anatómico 3D. Arrastra para girar y usa las flechas para mover la vista." tabindex="0"></canvas>
         <figcaption><span class="dot"></span><span id="modelState">Cargando modelo 3D…</span></figcaption>
-        <div class="zoom"><button id="plus" aria-label="Acercar">+</button><button id="minus" aria-label="Alejar">−</button><button id="reset" aria-label="Restablecer vista">↺</button></div>
+        <div class="zoom"><button id="adjust" aria-label="Ajustar intensidad de rayos X" title="Ajustar intensidad" aria-expanded="false"><svg width="21" height="21" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8"><path d="M2 7h5m5 0h10M2 17h10m5 0h5"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg></button><button id="plus" aria-label="Acercar">+</button><button id="minus" aria-label="Alejar">−</button><button id="reset" aria-label="Restablecer vista">↺</button></div>
         <div class="choices" aria-label="Región del modelo">
           <button data-view="full">Cuerpo completo</button><button data-view="head">Cráneo</button><button data-view="chest">Tórax</button><button data-view="hand">Mano</button><button data-view="pelvis">Pelvis</button><button data-view="feet">Pies</button>
         </div>
@@ -58,10 +58,13 @@
           <option value="termico">Térmico</option>
         </select>
       </label>
-      <label>Transparencia del cuerpo <input id="tissue" type="range" min="10" max="100" value="55"></label>
-      <label>Brillo de huesos <input id="bone" type="range" min="30" max="100" value="85"></label>
+      <label class="level" for="bone"><span>Brillo de huesos <output id="boneValue" for="bone">150%</output></span><input id="bone" type="range" min="15" max="300" step="5" value="150"></label>
+      <label class="level" for="organGain"><span>Intensidad de órganos <output id="organGainValue" for="organGain">150%</output></span><input id="organGain" type="range" min="15" max="300" step="5" value="150"></label>
+      <div class="cameraOnly">
+      <label class="level" for="tissue"><span>Transparencia del cuerpo <output id="tissueValue" for="tissue">68%</output></span><input id="tissue" type="range" min="0" max="100" step="1" value="68"></label>
 
       <h2>Efectos de cámara</h2>
+      <label class="level" for="fxGain"><span>Intensidad de efectos <output id="fxGainValue" for="fxGain">165%</output></span><input id="fxGain" type="range" min="10" max="250" step="5" value="165"></label>
       <div class="chips" id="chips">
         <button class="chip" data-fx="auto">AUTO</button>
         <button class="chip" data-fx="blur">Blur rostro</button>
@@ -75,7 +78,7 @@
       </div>
 
 
-      <label>Tamaño del pixel (blur) <input id="pix" type="range" min="6" max="26" value="11"></label>
+      <label class="level" for="pix"><span>Tamaño del píxel <output id="pixValue" for="pix">12</output></span><input id="pix" type="range" min="6" max="26" step="1" value="12"></label>
 
       <div class="panel__row">
         <button id="flip" class="btn">Cambiar cámara</button>
@@ -84,8 +87,9 @@
       </div>
 
       <div class="title"><p id="fps" class="fps">Preparando cámara…</p><button id="stop">Apagar cámara</button></div>
+      </div>
     </div>
   </aside>
-  <script type="module" src="./app.js?v=3d-h"></script>
+  <script type="module" src="./app.js?v=fx2"></script>
 </body>
 </html>

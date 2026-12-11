@@ -73,7 +73,7 @@ const compose=`
 varying vec2 q;
 uniform sampler2D film,sceneMap,lut,mask;
 uniform vec2 pixel;
-uniform float bone,tissue,live,overlay,time,light;
+uniform float bone,tissue,organGain,live,overlay,time,light;
 float grain(vec2 p){
   vec3 a=fract(vec3(p.xyx)*.1031);
   a+=dot(a,a.yzx+33.33);
@@ -97,22 +97,30 @@ void main(){
   float inside=(maskAt(q+e)+maskAt(q-e)+maskAt(q+vec2(e.x,-e.y))+maskAt(q+vec2(-e.x,e.y)))*.25;
   float silhouette=smoothstep(.06,.87,M*.84+inside*.16)*live;
   float rim=abs(M-inside)*live;
-  float soft=silhouette*(.106+.165*inside+.135*(1.-Y))+.18*rim;
-  float reveal=mix(1.,.05+.95*smoothstep(.02,.56,M+.25*inside),live);
-  float bones=max(0.,d.r+.18*(d.r-glow.r));
-  float mass=(bones*2.75+glow.r*.39)*bone;
-  mass+=tissue*(soft*(1.-.82*d.b)+(d.g*1.44+glow.g*.24)*reveal);
-  mass+=(.065*d.b+.032*glow.b)*tissue;
-  mass*=reveal;
-  float lum=1.-exp(-mass);
-  float noise=(grain(gl_FragCoord.xy+time)-.5)*.033;
+  // Solo la silueta depende por completo de la segmentación. Una muñeca
+  // con buena postura sigue visible aunque se pierda el borde de la mano.
+  float confidence=smoothstep(.02,.54,M+.25*inside);
+  float reveal=mix(1.,.62+.38*confidence,live);
+  float skin=silhouette*(.135+.16*inside+.095*(1.-Y))+.24*rim;
+  float cortical=max(0.,d.r+.23*(d.r-glow.r));
+  float mineral=(cortical*2.80+glow.r*.34)*bone;
+  float anatomy=(d.g*1.53+glow.g*.13+.095*d.b)*organGain;
+  // Compresión de altas luces para conservar detalle en cráneo y columna.
+  float mass=(mineral+anatomy)*reveal;
+  float exposure=mass*(1.+.13/(1.+mass))/(1.+.24*mass);
+  float body=skin*tissue*(1.-.84*d.b);
+  float lum=1.-exp(-exposure-body);
+  // Recupera las líneas finas de los huesos cuando aumenta la exposición.
+  lum+=clamp((d.r-glow.r)*.19,-.085,.06)*min(1.,bone)*smoothstep(.32,.78,lum);
+  float noise=(grain(gl_FragCoord.xy+time)-.5)*.024;
   lum=clamp(lum+noise*smoothstep(.0,.18,lum),0.,1.);
   vec3 xray=texture2D(lut,vec2((lum*255.+.5)/256.,.5)).rgb;
   float ambient=(1.-smoothstep(.06,.76,distance(q,vec2(.5))))*(1.-light);
   xray+=ambient*vec3(.009,.024,.043);
   if(overlay>.5&&live>.5){
-    float mixAmt=clamp(.76*silhouette+lum,.0,1.);
-    xray=mix(video*.86,xray,mixAmt);
+    float ink=max(silhouette,smoothstep(.0,.25,lum));
+    vec3 backdrop=mix(video*.43,vec3(.86)+video*.13,light);
+    xray=mix(backdrop,xray,ink);
   }
   gl_FragColor=vec4(xray,1.);
 }`;
@@ -144,7 +152,7 @@ class WebGLFilm {
       scene.add(p.mesh);
     }
     const uniforms=this.u={};
-    for(const k of ['film','sceneMap','lut','pixel','mask','bone','tissue','live','overlay','time','light'])uniforms[k]={value:0};
+    for(const k of ['film','sceneMap','lut','pixel','mask','bone','tissue','organGain','live','overlay','time','light'])uniforms[k]={value:0};
     uniforms.film.value=this.target.texture;uniforms.pixel.value=new T.Vector2();
     uniforms.mask.value=texture(new Uint8Array([0]),1,1);
     uniforms.sceneMap.value=texture(new Uint8Array(4),1,1,T.RGBAFormat);
@@ -183,7 +191,7 @@ class WebGLFilm {
       for(let i=0;i<a.length;i++)a[i]=mask[i]*255;
       u.mask.value.needsUpdate=true;u.sceneMap.value.needsUpdate=true;
     }
-    u.tissue.value=opts.tissue;u.bone.value=opts.bone;u.light.value=+!!opts.light;
+    u.tissue.value=opts.tissue;u.organGain.value=opts.organGain;u.bone.value=opts.bone;u.light.value=+!!opts.light;
     u.time.value=live?(performance.now()*.01)%1000:0;u.live.value=+!!live;u.overlay.value=+!!opts.overlay;
     r.setRenderTarget(this.target);r.render(this.scene,this.camera);
     r.setRenderTarget(null);r.render(this.post,this.postCamera);
@@ -195,7 +203,7 @@ export async function makeFilm(){
   addHands(parts,atlas);
   const canvas=document.createElement('canvas');
   const gl=canvas.getContext('webgl2',{alpha:false,antialias:false,powerPreference:'high-performance'});
-  const renderer=gl?new WebGLFilm(canvas,gl,parts):new (await import('./software.js')).SoftwareFilm(canvas);
+  const renderer=gl?new WebGLFilm(canvas,gl,parts):new (await import('./software.js?v=fx2')).SoftwareFilm(canvas);
   return {
     accelerated:!!gl,
     draw(dest,opts,view,live=null){
@@ -206,7 +214,7 @@ export async function makeFilm(){
       // La cámara frontal presenta el torso como un espejo, incluido el lado del corazón.
       const reflected=live?.mirror&&pose.chest?.clone().scale(new T.Vector3(-1,1,1));
       for(const p of parts){
-        const on=view?.hand?['handR','forearmR'].includes(p.name):p.organ?opts.organs:p.name==='skin'?opts.bones&&opts.organs:opts.bones;
+        const on=view?.hand?opts.bones&&['handR','forearmR'].includes(p.name):p.organ?opts.organs:p.name==='skin'?opts.bones&&opts.organs:opts.bones;
         p.matrix=on?(p.organ&&p.joint==='chest'&&reflected?reflected:pose[p.joint]||(!p.detail&&pose.base)):null;
       }
       renderer.draw(parts,w,h,opts,live);

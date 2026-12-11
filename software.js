@@ -41,6 +41,7 @@ function project(part,buf,w,h){
     }
   }
 }
+const smooth=t=>{t=clamp(t,0,1);return t*t*(3-2*t)};
 export function renderPixels(parts,w,h,opts,live,buf,out){
   buf.fill(0);
   for(const p of parts)if(p.matrix)project(p,buf,w,h);
@@ -50,17 +51,28 @@ export function renderPixels(parts,w,h,opts,live,buf,out){
     const i=y*w+x,j=i*3;
     const k=live?Math.floor(y*mh/h)*mw+Math.floor(x*mw/w):0;
     const M=live?live.mask[k]:0;
-    const reveal=live?clamp(.05+M*1.85,.05,1):1;
+    const reveal=live ? .62+.38*smooth((M*1.25-.02)/.52):1;
     const Y=live?(px[k*4]+2*px[k*4+1]+px[k*4+2])/1020:0;
-    const soft=M*(.40-.12*Y)*(1-.82*Math.min(1,buf[j+2]))+buf[j+1]*1.44+.065*buf[j+2];
+    const silhouette=smooth((M-.06)/.81),lung=Math.min(1,buf[j+2]);
+    const skin=silhouette*(.135+.16*M+.095*(1-Y))*(1-.84*lung);
+    const anatomy=(1.66*Math.min(1,buf[j+1])+.095*lung)*(opts.organGain??1.65);
     const near=x>2&&y>2&&x<w-3&&y<h-3;
     const fine=near?(buf[j-3]+buf[j+3]+buf[j-3*w]+buf[j+3*w])*.25:buf[j];
     const glow=near?(buf[j-6]+buf[j+6]+buf[j-6*w]+buf[j+6*w])*.25:buf[j];
-    const mass=(Math.min(1,buf[j])*2.30+.50*fine+.34*glow)*opts.bone+soft*opts.tissue;
-    const val=1-Math.exp(-mass*reveal);
-    const color=3*clamp(Math.round(val*255),0,255),mix=live&&opts.overlay?Math.min(1,.76*M+val):1;
+    const center=Math.min(1,buf[j])*.84+.16*Math.min(1,fine);
+    const cortical=Math.max(0,center+.23*(center-Math.min(1,glow)));
+    const mineral=(cortical*2.8+Math.min(1,glow)*.34)*opts.bone;
+    const mass=(mineral+anatomy)*reveal;
+    const exposure=mass*(1+.13/(1+mass))/(1+.24*mass);
+    const lum=1-Math.exp(-exposure-skin*opts.tissue);
+    const val=lum+clamp((center-Math.min(1,glow))*.19,-.085,.06)*Math.min(1,opts.bone)*smooth((lum-.32)/.46);
+    const color=3*clamp(Math.round(val*255),0,255);
+    const mix=live&&opts.overlay?Math.max(silhouette,smooth(val*4)):1;
     const bg=opts.light?0:Math.max(0,1-2.4*((x/w-.5)**2+(y/h-.5)**2));
-    for(let a=0;a<3;a++)out[i*4+a]=(lut[color+a]+(a===0?2:a===1?6:11)*bg)*mix+(live?px[k*4+a]*.86*(1-mix):0);
+    for(let a=0;a<3;a++){
+      const backdrop=live?(opts.light?219+.13*px[k*4+a]:px[k*4+a]*.43):0;
+      out[i*4+a]=(lut[color+a]+(a===0?2:a===1?6:11)*bg)*mix+backdrop*(1-mix);
+    }
     out[i*4+3]=255;
   }
   return out;

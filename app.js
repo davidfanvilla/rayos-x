@@ -1,7 +1,7 @@
 // Rayos X de David Villafán. Vídeo y modelos sincronizados en el dispositivo.
-import {makeFilm} from './anatomy.js?v=3d-h';
+import {makeFilm} from './anatomy.js?v=fx2';
 import {HOME,views} from './rig.js?v=3d-h';
-import {PALS,CMAP} from './palettes.js';
+import {PALS,CMAP} from './palettes.js?v=fx2';
 const VISION='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs';
 let vision,fileset,film;
 let faceTracker,handTracker,faceData,handData,detailTs=0,active=false,starting=false,frameId=0,epoch=0;
@@ -28,7 +28,7 @@ const PRESETS = [
   { base: 0, points: 1, blur: 0, cmap: 1, glitch: 1, edges: 0, boxes: 0 },
 ];
 let presetIdx = 0;
-const opt = { pal: "xray", tissue: 0.55, bone: 0.85, pix: 11 };
+const opt = { pal: "xray", tissue: .32, bone: 1.5, organGain: 1.5, fxGain: 1.65, pix: 12 };
 
 // ---------------------------------------------------------------- DOM
 const video = $("video"), topC = $("top"), botC = $("bot");
@@ -245,12 +245,13 @@ function buildLayers() {
   const px = imgData.data, w = WW, h = WH;
   // 1) luminancia, promedio y mapa de color
   let sum = 0;
+  const fx=opt.fxGain;
   const wantCm = cfg.cmap, cd = cmImg.data;
   for (let i = 0, j = 0; i < N; i++, j += 4) {
     const l = (px[j] * 77 + px[j + 1] * 150 + px[j + 2] * 29) >> 8;
     lum[i] = l; sum += l;
     if (wantCm) {
-      const k = clamp((l - 128) * 1.3 + 128, 0, 255) | 0;
+      const k = clamp((l - 128) * (.84+.50*fx) + 128, 0, 255) | 0;
       cd[j] = CMAP[k * 3]; cd[j + 1] = CMAP[k * 3 + 1]; cd[j + 2] = CMAP[k * 3 + 2]; cd[j + 3] = 255;
     }
   }
@@ -265,8 +266,8 @@ function buildLayers() {
       const i = y * w + x;
       const gx = -lum[i - w - 1] + lum[i - w + 1] - 2 * lum[i - 1] + 2 * lum[i + 1] - lum[i + w - 1] + lum[i + w + 1];
       const gy = -lum[i - w - 1] - 2 * lum[i - w] - lum[i - w + 1] + lum[i + w - 1] + 2 * lum[i + w] + lum[i + w + 1];
-      const g = clamp((Math.abs(gx) + Math.abs(gy)) * 1.1 - 40, 0, 255), j = i * 4;
-      e[j] = 190; e[j + 1] = 255; e[j + 2] = 40; e[j + 3] = g;
+      const g = clamp((Math.abs(gx) + Math.abs(gy) - 18) * 1.48 * fx, 0, 255), j = i * 4;
+      e[j] = 200; e[j + 1] = 255; e[j + 2] = 24; e[j + 3] = g;
     }
     edG.putImageData(edImg, 0, 0);
   }
@@ -304,15 +305,18 @@ const TOP_LINES = [[8, 5], [5, 0], [0, 2], [2, 7], [12, 11], [12, 14], [14, 16],
 
 
 function keypoints(g, sizeK) {
-  g.lineWidth = 1; g.strokeStyle = "rgba(200,255,31,.6)";
+  const fx=opt.fxGain;
+  g.lineWidth=.65+.78*fx;g.strokeStyle=rgba([200,255,31],Math.min(1,.28+fx*.45));
+  g.shadowColor="#000";g.shadowBlur=3;
   for (const [a, b] of TOP_LINES) {
     if (Lp[a].v < 0.45 || Lp[b].v < 0.45) continue;
     g.beginPath(); g.moveTo(Lp[a].x, Lp[a].y); g.lineTo(Lp[b].x, Lp[b].y); g.stroke();
   }
-  g.fillStyle = LIME; g.shadowColor = LIME; g.shadowBlur = 10;
+  g.fillStyle = LIME; g.shadowColor = LIME; g.shadowBlur = 7*fx;
+  g.strokeStyle="rgba(0,8,12,.89)";g.lineWidth=1.3;
   for (const i of TOP_PTS) {
     if (Lp[i].v < 0.45) continue;
-    g.beginPath(); g.arc(Lp[i].x, Lp[i].y, 3.2 * sizeK, 0, 6.2832); g.fill();
+    g.beginPath(); g.arc(Lp[i].x, Lp[i].y, (1.7+1.72*fx)*sizeK, 0, 6.2832); g.fill();g.stroke();
   }
   g.shadowBlur = 0;
 }
@@ -324,14 +328,17 @@ function drawTop(now) {
   g.fillStyle = "#000"; g.fillRect(0, 0, PW, PH);
 
   // Glitch RGB: separa canales (se prepara en un canvas pequeño)
-  let src = workC;
+  const fx=opt.fxGain;
+  // Aplica la separación RGB al mapa de color si ambos efectos están activos.
+  const source=cfg.cmap?cmC:workC;
+  let src=source;
   const t = now / 1000;
   if (cfg.glitch) {
     const burst = Math.max(0, Math.sin(t * 2.3) * Math.sin(t * 5.1));
-    const off = 2 + burst * 14 + Math.random() * 2;
+    const off = (.5+fx*3+burst*8*fx+Math.random()*fx)*WW/480;
     rgbG.globalCompositeOperation = "source-over"; rgbG.fillStyle = "#000"; rgbG.fillRect(0, 0, WW, WH);
     for (const [col, dx] of [["#f00", -off], ["#0f0", 0], ["#00f", off]]) {
-      chG.globalCompositeOperation = "source-over"; chG.drawImage(workC, 0, 0);
+      chG.globalCompositeOperation = "source-over"; chG.drawImage(source, 0, 0);
       chG.globalCompositeOperation = "multiply"; chG.fillStyle = col; chG.fillRect(0, 0, WW, WH);
       rgbG.globalCompositeOperation = "lighter"; rgbG.drawImage(chC, dx, 0);
     }
@@ -339,17 +346,31 @@ function drawTop(now) {
     src = rgbC;
   }
 
-  if (cfg.base) g.drawImage(src, 0, 0, PW, PH);
-  else { g.globalAlpha = cfg.cmap ? 0 : 0.28; g.drawImage(src, 0, 0, PW, PH); g.globalAlpha = 1; }
-  if (cfg.cmap) g.drawImage(cmC, 0, 0, PW, PH);
-  if (cfg.edges) g.drawImage(edC, 0, 0, PW, PH);
+  const baseAlpha=cfg.base?1:cfg.glitch ? .66 : .28;
+  if(cfg.cmap&&cfg.base&&fx<1){
+    g.drawImage(workC,0,0,PW,PH);
+    g.globalAlpha=fx;
+  }else g.globalAlpha=cfg.cmap?1:baseAlpha;
+  g.drawImage(src,0,0,PW,PH);
+  g.globalAlpha=1;
+  if(cfg.edges){
+    g.fillStyle=rgba([0,6,10],Math.min(.58,.22*fx));
+    g.fillRect(0,0,PW,PH);
+    if(fx>1.15){
+      const r=fx*.56;
+      g.globalAlpha=Math.min(.8,(fx-1)*.58);
+      g.drawImage(edC,r,0,PW,PH);g.drawImage(edC,0,r,PW,PH);
+      g.globalAlpha=1;
+    }
+    g.drawImage(edC,0,0,PW,PH);
+  }
 
-  if (cfg.glitch && Math.random() < 0.55) {
+  if (cfg.glitch && Math.random() < Math.min(.8,.2+.26*fx)) {
     g.setTransform(1, 0, 0, 1, 0, 0);
-    const bands = 2 + (Math.random() * 4 | 0);
+    const bands = 1 + Math.round(Math.random()*3*fx);
     for (let k = 0; k < bands; k++) {
       const sy = Math.random() * topC.height, sh = 4 + Math.random() * topC.height * 0.06;
-      const dx = (Math.random() - 0.5) * topC.width * 0.14;
+      const dx = (Math.random() - 0.5) * topC.width * .095 * fx;
       g.drawImage(topC, 0, sy, topC.width, sh, dx, sy, topC.width, sh);
     }
     g.setTransform(DPR, 0, 0, DPR, 0, 0);
@@ -365,14 +386,14 @@ function drawTop(now) {
 
   if (cfg.blur && smFace) {
     const f = smFace, sx = WW / PW, sy = WH / PH;
-    const cells = opt.pix, ph = Math.max(2, Math.round(cells * f.h / f.w));
+    const cells = Math.round(clamp(146/(opt.pix*(.65+.35*fx)),3,30)), ph = Math.max(2, Math.round(cells * f.h / f.w));
     if (pixC.width !== cells || pixC.height !== ph) { pixC.width = cells; pixC.height = ph; }
     pixG.imageSmoothingQuality = "high";
     pixG.drawImage(src, f.x * sx, f.y * sy, f.w * sx, f.h * sy, 0, 0, cells, ph);
     g.imageSmoothingEnabled = false;
     g.drawImage(pixC, f.x, f.y, f.w, f.h);
     g.imageSmoothingEnabled = true;
-    g.strokeStyle = "#ff2e2e"; g.lineWidth = 1.5; g.strokeRect(f.x, f.y, f.w, f.h);
+    g.strokeStyle = "#ff2e2e"; g.lineWidth = .8+fx; g.strokeRect(f.x, f.y, f.w, f.h);
     const bh = Math.round(fs * 2.1);
     g.fillStyle = LIME; g.fillRect(f.x, f.y + f.h, f.w, bh);
     g.fillStyle = "#141414"; g.font = `700 ${fs}px ${FONT}`; g.textAlign = "center"; g.textBaseline = "middle";
@@ -381,11 +402,11 @@ function drawTop(now) {
 
   if (cfg.boxes && bbox) {
     const bx = bbox.x0 * PW, by = bbox.y0 * PH, bw = (bbox.x1 - bbox.x0) * PW, bh = (bbox.y1 - bbox.y0) * PH, c = Math.min(26, bw * 0.12);
-    g.strokeStyle = LIME; g.lineWidth = 2; g.beginPath();
+    g.strokeStyle = LIME; g.lineWidth = 1+1.45*fx; g.beginPath();
     for (const [x, y, dx, dy] of [[bx, by, 1, 1], [bx + bw, by, -1, 1], [bx, by + bh, 1, -1], [bx + bw, by + bh, -1, -1]]) {
       g.moveTo(x + dx * c, y); g.lineTo(x, y); g.lineTo(x, y + dy * c);
     }
-    g.stroke();
+    g.shadowColor="#111";g.shadowBlur=5;g.stroke();g.shadowBlur=0;
     g.fillStyle = LIME; g.font = `700 ${fs}px ${FONT}`; g.textAlign = "left"; g.textBaseline = "bottom";
     g.fillStyle = LIME; const lw = g.measureText("INDEX 001  →  BODY").width + 12;
     g.fillRect(bx, by - fs * 1.9, lw, fs * 1.9);
@@ -401,21 +422,21 @@ function drawTop(now) {
   if (cfg.scan) {
     const sy = ((now / 2600) % 1) * (PH + 80) - 40;
     const gr = g.createLinearGradient(0, sy - 70, 0, sy);
-    gr.addColorStop(0, "rgba(200,255,31,0)"); gr.addColorStop(1, "rgba(200,255,31,.28)");
+    gr.addColorStop(0, "rgba(200,255,31,0)"); gr.addColorStop(1, rgba([200,255,31],Math.min(.77,.31*fx)));
     g.fillStyle = gr; g.fillRect(0, sy - 70, PW, 70);
-    g.fillStyle = "rgba(200,255,31,.9)"; g.fillRect(0, sy, PW, 1.5);
-    g.fillStyle = g.createPattern(scanPat, "repeat"); g.fillRect(0, 0, PW, PH);
+    g.fillStyle = LIME; g.shadowColor=LIME; g.shadowBlur=fx*6; g.fillRect(0, sy, PW, .8+fx*1.2);g.shadowBlur=0;
+    g.fillStyle = g.createPattern(scanPat, "repeat");g.globalAlpha=Math.min(1,fx*.53);g.fillRect(0,0,PW,PH);g.globalAlpha=1;
   }
 
   // HUD
   const c = ink(), pad = fs * 1.0, lh = fs * 1.5;
   const conf = present ? poseConf.toFixed(3) : "0.000";
-  const fx = smFace ? (smFace.cx / PW).toFixed(3) : "-.---", fy = smFace ? (smFace.cy / PH).toFixed(3) : "-.---";
+  const faceX = smFace ? (smFace.cx / PW).toFixed(3) : "-.---", fy = smFace ? (smFace.cy / PH).toFixed(3) : "-.---";
   txt(g, "VIDEO INPUT", pad, pad, "left", c, fs); txt(g, `[ ${video.videoWidth} × ${video.videoHeight} ]`, pad, pad + lh, "left", c, fs);
   txt(g, "ENTITY STATUS", PW - pad, pad, "right", c, fs); txt(g, present ? "[ ARTIFICIAL ]" : "[ NO SIGNAL ]", PW - pad, pad + lh, "right", c, fs);
   const my = PH * 0.5 - lh * 1.5;
   txt(g, "FACE ISOLATION", pad, my, "left", c, fs);
-  txt(g, `[ X: ${fx}  Y: ${fy} ]`, pad, my + lh, "left", c, fs);
+  txt(g, `[ X: ${faceX}  Y: ${fy} ]`, pad, my + lh, "left", c, fs);
   txt(g, `[ CONF: ${conf} ]`, pad, my + lh * 2, "left", c, fs);
   txt(g, "FOOTAGE", PW - pad, my, "right", c, fs);
   txt(g, `[ BASE STREAM: ${cfg.base ? "ON" : "OFF"} ]`, PW - pad, my + lh, "right", c, fs);
@@ -437,7 +458,7 @@ const BOT_LABELS = [
 ];
 
 function drawBottom(now) {
-  const g = bg; pal = PALS[opt.pal];
+  const g = bg, fx=opt.fxGain; pal = PALS[opt.pal];
   g.setTransform(DPR, 0, 0, DPR, 0, 0);
   g.globalAlpha = 1; g.globalCompositeOperation = "source-over"; g.imageSmoothingEnabled = true; g.lineCap = "round"; g.lineJoin = "round";
   g.drawImage(xrC, 0, 0, PW, PH);
@@ -455,9 +476,9 @@ function drawBottom(now) {
   if (cfg.scan) {
     const sy = (((now / 3400) + 0.4) % 1) * (PH + 120) - 60;
     const gr = g.createLinearGradient(0, sy - 60, 0, sy + 60);
-    gr.addColorStop(0, rgba(pal.glow, 0)); gr.addColorStop(0.5, rgba(pal.glow, 0.16)); gr.addColorStop(1, rgba(pal.glow, 0));
+    gr.addColorStop(0, rgba(pal.glow, 0)); gr.addColorStop(0.5, rgba(pal.glow, Math.min(.46,.18*fx))); gr.addColorStop(1, rgba(pal.glow, 0));
     g.fillStyle = gr; g.fillRect(0, sy - 60, PW, 120);
-    g.fillStyle = rgba(pal.glow, 0.45); g.fillRect(0, sy, PW, 1);
+    g.fillStyle = rgba(pal.glow, Math.min(1,.58*fx));g.fillRect(0,sy,PW,.8+fx);
   }
   g.globalCompositeOperation = "source-over";
   if(!cfg.hud)return;
@@ -497,6 +518,8 @@ function clearTracking(){
 }
 function togglePanel(open){
   $('panel').hidden=!open;
+  $('panel').dataset.preview=String(!active);
+  $('adjust').setAttribute('aria-expanded',String(open&&!active));
   $('gear').setAttribute('aria-expanded',String(open));
 }
 function release(){
@@ -524,13 +547,23 @@ for (const c of chipEls) c.addEventListener("click", () => {
   if(k==="fit"){clearTracking();computeCrop()}
   if (k === "auto") { if (cfg.auto) applyPreset(presetIdx); }
   else if (["blur", "points", "boxes", "glitch", "cmap", "edges", "base"].includes(k)) cfg.auto = false;
-  refreshChips();
+  refreshChips();preview();
 });
-$("palette").addEventListener("change", (e) => { opt.pal = e.target.value; });
-$("tissue").addEventListener("input", (e) => { opt.tissue = +e.target.value / 100; });
-$("bone").addEventListener("input", (e) => { opt.bone = +e.target.value / 100; });
-$("pix").addEventListener("input", (e) => { opt.pix = +e.target.value; });
-
+$("palette").addEventListener("change", e=>{opt.pal=e.target.value;preview()});
+for(const key of ['bone','organGain','fxGain','tissue','pix']){
+  const slider=$(key);
+  slider.addEventListener('input',()=>{
+    const v=Number(slider.value);
+    opt[key]=key==='pix'?v:key==='tissue'?1-v/100:v/100;
+    $(key+'Value').textContent=String(v)+(key==='pix'?'':'%');
+    if(key==='bone'||key==='organGain'){
+      const layer=key==='bone'?'bones':'organs';
+      if(!cfg[layer]){cfg[layer]=true;refreshChips()}
+    }
+    preview();
+  });
+}
+$('adjust').onclick=()=>togglePanel($('panel').hidden);
 $('gear').onclick=()=>togglePanel($('panel').hidden);
 $('close').onclick=()=>togglePanel(false);
 $('stop').onclick=()=>stopCamera();
@@ -576,7 +609,7 @@ function preview(){
     if(!w||!h)return;
     if(atlas.width!==w||atlas.height!==h){atlas.width=w;atlas.height=h}
     const margin=(document.querySelector('.choices').offsetHeight+28)*dpr;
-    film.draw(atlas,{...renderOptions(),bones:true,organs:true,lut:PALS.xray.lut,light:false,bone:.85,tissue:.55},
+    film.draw(atlas,renderOptions(),
       {...view,margin:Math.min(h*.32,margin),top:Math.min(h*.12,32*dpr)});
   });
 }
@@ -593,7 +626,7 @@ for(const b of regionButtons)b.onclick=()=>choose(b.dataset.view);
 function zoom(factor){view.range=clamp(view.range*factor,95,2360);preview()}
 $('plus').onclick=()=>zoom(.8);$('minus').onclick=()=>zoom(1.25);$('reset').onclick=()=>choose('');
 atlas.onpointerdown=e=>{
-  atlas.setPointerCapture(e.pointerId);
+  togglePanel(false);atlas.setPointerCapture(e.pointerId);
   drag={id:e.pointerId,x:e.clientX,y:e.clientY,yaw:view.yaw,pitch:view.pitch};
 };
 atlas.onpointermove=e=>{
