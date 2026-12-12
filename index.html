@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#04090e">
   <title>Rayos X 3D · David Villafán</title>
   <meta name="description" content="Explora el esqueleto humano en 3D y prueba el efecto de rayos X con tu cámara.">
-  <link rel="stylesheet" href="./style.css?v=rec1">
+  <link rel="stylesheet" href="./style.css?v=org3">
 </head>
 <body>
   <video id="video" playsinline muted autoplay></video>
@@ -47,7 +47,7 @@
         <figcaption><span class="dot"></span><span id="modelState">Cargando modelo 3D…</span></figcaption>
         <div class="zoom"><button id="adjust" aria-label="Ajustar intensidad de rayos X" title="Ajustar intensidad" aria-expanded="false"><svg width="21" height="21" viewBox="0 0 24 24" stroke="currentColor" fill="none" stroke-width="1.8"><path d="M2 7h5m5 0h10M2 17h10m5 0h5"/><circle cx="9.5" cy="7" r="2.5"/><circle cx="14.5" cy="17" r="2.5"/></svg></button><button id="plus" aria-label="Acercar">+</button><button id="minus" aria-label="Alejar">−</button><button id="reset" aria-label="Restablecer vista">↺</button></div>
         <div class="choices" aria-label="Región del modelo">
-          <button data-view="full">Cuerpo completo</button><button data-view="head">Cráneo</button><button data-view="chest">Tórax</button><button data-view="hand">Mano</button><button data-view="pelvis">Pelvis</button><button data-view="feet">Pies</button>
+          <button data-view="full">Cuerpo completo</button><button data-view="head">Cráneo</button><button data-view="brain">Cerebro</button><button data-view="chest">Tórax</button><button data-view="organs">Órganos</button><button data-view="hand">Mano</button><button data-view="pelvis">Pelvis</button><button data-view="feet">Pies</button>
         </div>
       </figure>
       <div class="footer">
@@ -69,7 +69,7 @@
       </div>
       <label>Paleta
         <select id="palette">
-          <option value="xray">Radiografía</option>
+          <option value="xray" id="defaultPalette">Radiografía</option>
           <option value="neg">Negativo (placa)</option>
           <option value="azul">Azul neón</option>
           <option value="medico">Verde médico</option>
@@ -122,6 +122,6 @@
     </div>
     <p id="clipNote" role="status"></p>
   </dialog>
-  <script type="module" src="./app.js?v=neck1"></script>
+  <script type="module" src="./app.js?v=org3"></script>
 </body>
 </html>

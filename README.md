@@ -2,6 +2,10 @@
 
 [Explorar el cuerpo completo](https://davidfanvilla.github.io/rayos-x/#cuerpo)
 
+En [Cerebro](https://davidfanvilla.github.io/rayos-x/#cerebro) puedes girar la corteza, el cerebelo y el tronco encefálico juntos. En [Órganos](https://davidfanvilla.github.io/rayos-x/#organos) se muestran el tórax y el abdomen sin el esqueleto. Ambas vistas admiten zoom, paletas y grabación. Para volver a ver las capas superpuestas, elige Cráneo, Tórax o Cuerpo completo.
+
+El visor usa la malla de cabeza de X-Ray Mirror si ambos proyectos están en el mismo servidor. Si no se encuentra, carga la versión incluida en este proyecto. La iluminación de los pliegues se calcula una vez en el dispositivo.
+
 Arrastra el modelo para girarlo. Selecciona una región para acercarte o usa los controles de zoom. La vista inicial funciona sin dar acceso a la cámara.
 
 Al activar la cámara, la primera vista conserva el video con efectos, puntos de postura, recuadros, rostro pixelado, glitch RGB, escáner, contorno, mapa de color y modo automático. La segunda vista muestra el modelo 3D articulado con seis paletas. Usa el botón central para ajustar las capas y guardar una foto de ambas vistas.

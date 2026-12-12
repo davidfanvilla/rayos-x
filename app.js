@@ -1,6 +1,6 @@
 // Rayos X de David Villafán. Vídeo y modelos sincronizados en el dispositivo.
-import {makeFilm} from './anatomy.js?v=neck1';
-import {HOME,views} from './rig.js?v=neck1';
+import {makeFilm} from './anatomy.js?v=org3';
+import {HOME,views} from './rig.js?v=org3';
 import {PALS,CMAP} from './palettes.js?v=fx2';
 import {setupRecording,composeCamera} from './recording.js?v=rec1';
 const VISION='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs';
@@ -535,6 +535,7 @@ function clearTracking(){
 function togglePanel(open){
   $('panel').hidden=!open;
   $('panel').dataset.preview=String(!active);
+  updateFocus();
   $('adjust').setAttribute('aria-expanded',String(open&&!active));
   $('gear').setAttribute('aria-expanded',String(open));
 }
@@ -576,7 +577,7 @@ for(const key of ['bone','organGain','fxGain','tissue','pix']){
     $(key+'Value').textContent=String(v)+(key==='pix'?'':'%');
     if(key==='bone'||key==='organGain'){
       const layer=key==='bone'?'bones':'organs';
-      if(!cfg[layer]){cfg[layer]=true;refreshChips()}
+      if((active||!view.focus)&&!cfg[layer]){cfg[layer]=true;refreshChips()}
     }
     preview();
   });
@@ -639,9 +640,17 @@ function preview(){
       {...view,margin:Math.min(h*.32,margin),top:Math.min(h*.12,32*dpr)});
   });
 }
+function updateFocus(){
+  const isolated=!active&&!!view.focus;
+  $('panel').dataset.focus=String(isolated);
+  $('defaultPalette').textContent=isolated?'Color natural':'Radiografía';
+}
 function choose(key){
   const target=views[key];
   view=target?{cx:target[0],cy:target[1],range:target[2],yaw:key==='hand'?0.22:0,pitch:key==='hand'?0.38:0,hand:key==='hand',cz:key==='hand'?37:0}:{...HOME};
+  if(key==='brain')Object.assign(view,{focus:key,yaw:-1.03,pitch:.38,cz:-21});
+  if(key==='organs')Object.assign(view,{focus:key,yaw:.18,pitch:.04,cz:-3});
+  updateFocus();
   for(const b of regionButtons){
     b.classList.toggle('on',b.dataset.view===key);
     b.setAttribute('aria-pressed',String(b.dataset.view===key));
@@ -732,6 +741,7 @@ const movies=setupRecording({
   }
 });
 refreshChips();
-choose(location.hash==='#cuerpo'?'full':'');
-addEventListener('hashchange',()=>choose(location.hash==='#cuerpo'?'full':''));
+const openRegion=()=>choose(({'#cuerpo':'full','#cerebro':'brain','#organos':'organs'})[location.hash]||'');
+openRegion();
+addEventListener('hashchange',openRegion);
 init().catch(()=>{statusEl.textContent='Toca el visor para volver a cargar el modelo.'});

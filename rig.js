@@ -30,11 +30,12 @@ function torsoMatrix(a,b,hip,src,scale,height){
 export const HOME={cx:0,cy:1360,range:658,yaw:-.24,pitch:0};
 export const views={
   full:[0,817,1780], chest:[0,1242,560], head:[0,1524,272],
+  brain:[0,1555,200], organs:[0,1190,525],
   pelvis:[0,773,536], feet:[0,233,535], hand:[-272,744,206]
 };
 export function modelPose(width,height,view){
   const top=view.top||0,bottom=view.margin||0;
-  const s=Math.min((height-top-bottom)/view.range,width/(view.range*(view.range>1200?.45:.81)));
+  const s=Math.min((height-top-bottom)/view.range,width/(view.range*(view.focus==='brain'?1.03:view.range>1200?.45:.81)));
   const m=new M().makeRotationX(view.pitch).multiply(new M().makeRotationY(view.yaw)).scale(v(s,s,s));
   return {base:at(m,v(view.cx,view.cy,view.cz||0),v(width*.5,(height+bottom-top)*.5,0))};
 }
