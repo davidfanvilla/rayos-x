@@ -38,28 +38,119 @@ export function modelPose(width,height,view){
   const m=new M().makeRotationX(view.pitch).multiply(new M().makeRotationY(view.yaw)).scale(v(s,s,s));
   return {base:at(m,v(view.cx,view.cy,view.cz||0),v(width*.5,(height+bottom-top)*.5,0))};
 }
+// Centros de las uniones de la malla, desde T1 hasta la base del cráneo.
+const cervical=[
+  v(-2,1382,-34),v(-1.5,1397,-27),v(-1.5,1411,-22),v(-1,1426,-20),
+  v(-1,1442,-21),v(-.5,1457,-21),v(-.5,1475,-25),v(0,1489,-28)
+];
+const root=cervical[0],socket=cervical[7],eye=v(0,1527,49);
 function headPose(points,face,w,h,scale) {
-  const eye=v(0,1527,49), l=face?.faceLandmarks?.[0], data=face?.facialTransformationMatrixes?.[0]?.data;
-  if(l&&data){
+  const l=face?.faceLandmarks?.[0], data=face?.facialTransformationMatrixes?.[0]?.data;
+  if(l?.length>454&&data?.length===16){
     const q=new Q().setFromRotationMatrix(new M().fromArray(data)).normalize();
     const rot=new M().makeRotationFromQuaternion(q);
     // El ajuste se calcula con las esquinas exteriores y los pómulos, sin usar la boca.
     const xy=i=>v(l[i].x*w,(1-l[i].y)*h,0);
     const px=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y);
-    const foreshorten=Math.max(.52,Math.hypot(rot.elements[0],rot.elements[1]));
-    const size=(px(xy(33),xy(263))/87*.65+px(xy(234),xy(454))/149*.35)/foreshorten;
+    const horizontal=Math.hypot(rot.elements[0],rot.elements[1]);
+    const measured=(px(xy(33),xy(263))/87*.65+px(xy(234),xy(454))/149*.35)/Math.max(.5,horizontal);
+    // Al girar de perfil, las distancias proyectadas ya no indican bien el tamaño.
+    const size=scale?scale+(measured-scale)*clamp((horizontal-.22)/.35,0,1):measured;
     const target=mid(mid(xy(33),xy(133)),mid(xy(362),xy(263)));
     const gap=px(xy(13),xy(14))/Math.max(1,px(xy(33),xy(263)));
-    return {head:at(rot.scale(v(size,size,size)),eye,target),jaw:clamp((gap-.01)*1.16,0,.44)};
+    // Si hay varias personas, no conectar al torso una cara lejana.
+    const eyes=points[2]&&points[5]?mid(points[2],points[5]):null;
+    if(size>0&&Number.isFinite(size+target.x+target.y+q.w+gap)&&
+       (!eyes||px(eyes,target)<Math.max(size,scale)*106)){
+      return {target,size,q,detailed:true,jaw:clamp((gap-.01)*1.16,0,.44)};
+    }
   }
   const [a,b,c,d,n]=[2,5,7,8,0].map(i=>points[i]);
-  if(!a||!b||a.distanceTo(b)<1)return {};
+  if(!a||!b||a.distanceTo(b)<1)return null;
   const center=mid(a,b), ears=c&&d?mid(c,d):null;
   const width=Math.max(a.distanceTo(b)/62,ears?c.distanceTo(d)/140:0);
   const s=scale?clamp(width,scale*.69,scale*1.32):width;
-  let yaw=ears&&n?clamp((n.x-ears.x)/(s*94),-1,1):0;
-  const m=new M().makeRotationZ(Math.atan2(a.y-b.y,a.x-b.x)).multiply(new M().makeRotationY(yaw)).scale(v(s,s,s));
-  return {head:at(m,eye,center),jaw:0};
+  const yaw=ears&&n?clamp((n.x-ears.x)/(s*94),-1,1):0;
+  // De perfil, la línea entre los ojos casi desaparece. Evita un vuelco de 180°.
+  const roll=Math.atan2(a.y-b.y,Math.max(s*12,a.x-b.x));
+  const q=new Q().setFromAxisAngle(FRONT,roll).multiply(new Q().setFromAxisAngle(UP,yaw));
+  return {target:center,size:s,q,jaw:0};
+}
+// Cada par de vértebras comparte el mismo punto de unión. La base sigue al
+// tórax y el giro se transfiere progresivamente a las cervicales superiores.
+function bendNeck(m,scale,front){
+  const {chest,head}=m;
+  m.neck=chest||head;
+  if(!chest||!head)return;
+  const headFront=v().setFromMatrixColumn(head,2).normalize();
+  const base=place(chest,root),tip=place(head,socket);
+  m.neck=span(root,socket,base,tip,scale,front)||chest;
+  const headSize=head.getMaxScaleOnAxis();
+  let last=base;
+  for(let i=1;i<cervical.length;i++){
+    const a=cervical[i-1],b=cervical[i];
+    const t=(b.y-root.y)/(socket.y-root.y);
+    const u=t*t*(3-2*t);
+    // Partir del arco ya ajustado conserva la separación de los discos
+    // incluso al flexionar la cabeza y girar el tronco en sentido opuesto.
+    const bend=place(chest,b).lerp(place(head,b),u);
+    const next=place(m.neck,b).lerp(bend,.32);
+    const forward=front.clone().lerp(headFront,u);
+    const width=scale+(headSize-scale)*u;
+    m['C'+(8-i)]=span(a,b,last,next,width,forward)||m.neck;
+    last=next;
+  }
+}
+function attachHead(m,observation,s,front,state,now){
+  const prev=state.head,dt=prev?now-prev.time:Infinity;
+  const recent=dt>=0&&dt<220&&!!m.chest;
+  let head,jaw=0;
+  if(observation){
+    const {target,q}=observation;
+    let size=observation.size;
+    jaw=observation.jaw;
+    if(m.chest){
+      const base=place(m.chest,root),up=v().setFromMatrixColumn(m.chest,1).normalize();
+      // Suavizado en coordenadas del cuerpo para que la cabeza acompañe al
+      // torso sin retardo al desplazarse. El giro rápido recibe menos filtro.
+      let ratio=clamp(size/s,.72,1.38);
+      if(recent){
+        // Al perder el rostro, pasar gradualmente a los puntos corporales.
+        const fallback=!observation.detailed&&now-prev.faceTime<240;
+        ratio+=(prev.ratio-ratio)*Math.exp(-dt/(fallback?150:70));
+        const tau=fallback?100:q.angleTo(prev.q)>.22?20:46;
+        q.slerp(prev.q,Math.exp(-dt/tau));
+      }
+      size=s*ratio;
+      // El detector facial toma los ojos como origen de profundidad y el
+      // corporal usa la cadera. Solo se combinan sus proyecciones en pantalla.
+      const center=diff(socket,eye).applyQuaternion(q).multiplyScalar(size).add(target);
+      const delta=diff(center,base).divideScalar(s);
+      delta.z=diff(place(m.chest,socket),base).z/s;
+      const along=delta.dot(up);
+      delta.addScaledVector(up,-along).clampLength(0,100);
+      delta.addScaledVector(up,clamp(along,44,143)).clampLength(67,143);
+      if(recent){
+        const speed=delta.distanceTo(prev.delta);
+        delta.lerp(prev.delta,Math.exp(-dt/(speed>26?17:45)));
+      }
+      const faceTime=observation.detailed?now:prev?.faceTime??-Infinity;
+      state.head={q,ratio,delta,jaw,time:now,faceTime};
+    }
+    head=new M().makeRotationFromQuaternion(q).scale(v(size,size,size));
+    if(!m.chest)at(head,eye,target);
+  }else if(recent){
+    const size=s*prev.ratio;
+    head=new M().makeRotationFromQuaternion(prev.q).scale(v(size,size,size));
+    jaw=prev.jaw;
+  }
+  if(head){
+    if(m.chest)at(head,socket,place(m.chest,root).addScaledVector(state.head.delta,s));
+    m.head=head;
+    const hinge=v(0,1509,-6);
+    m.jaw=head.clone().multiply(tx(hinge)).multiply(new M().makeRotationX(jaw)).multiply(tx(hinge.negate()));
+  }
+  bendNeck(m,s,front);
 }
 const fingers=[[1,2],[2,3],[3,4]];
 for(const j of [5,9,13,17]) fingers.push([0,j],[j,j+1],[j+1,j+2],[j+2,j+3]);
@@ -79,18 +170,21 @@ function detailHand(mats,atlas,side,p,label){
   });
   return true;
 }
-export function trackPose(w,h,landmarks,face,hands,atlas){
-  const m={},p=landmarks.map(l=>l.v>.29&&Number.isFinite(l.x+l.y)?v(l.x*w,(1-l.y)*h,-(l.z||0)*w):null);
+export function trackPose(w,h,landmarks,face,hands,atlas,state={},now=performance.now()){
+  const m={},p=landmarks.map(l=>l.v>.29&&Number.isFinite(l.x+l.y+(l.z??0))?v(l.x*w,(1-l.y)*h,-(l.z||0)*w):null);
+  if(!landmarks.length){state.head=state.shoulders=null;return m}
+  // Cubre oclusiones breves sin congelar la unión sobre la pantalla.
+  const saved=state.shoulders;
+  if(p[11]&&p[12])state.shoulders={left:p[11],right:p[12],time:now};
+  else if(saved&&now>=saved.time&&now-saved.time<200){
+    const shift=p[11]?diff(p[11],saved.left):p[12]?diff(p[12],saved.right):v();
+    p[11]??=saved.left.clone().add(shift);
+    p[12]??=saved.right.clone().add(shift);
+  }
   const left=p[11],right=p[12],hl=p[23],hr=p[24];
   let s=left&&right?left.distanceTo(right)/328:0;
   const S=s?mid(left,right):null,H=hl&&hr?mid(hl,hr):null;
   if(s&&H)s=clamp(s,.68*S.distanceTo(H)/503,1.35*S.distanceTo(H)/503);
-  const {head,jaw}=headPose(p,face,w,h,s);
-  if(head){
-    m.head=head;
-    const hinge=v(0,1509,-6);
-    m.jaw=head.clone().multiply(tx(hinge)).multiply(new M().makeRotationX(jaw)).multiply(tx(hinge.negate()));
-  }
   let chest,hip,front=FRONT;
   if(S&&s>.01){
     const est=H||S.clone().add(v(left.y-right.y,right.x-left.x,0).normalize().multiplyScalar(s*503));
@@ -98,8 +192,6 @@ export function trackPose(w,h,landmarks,face,hands,atlas){
     chest=torsoMatrix(left,right,est,y0,s,height);
     if(chest){
       m.chest=chest;front=v().setFromMatrixColumn(chest,2).normalize();
-      const base=place(chest,v(0,1384,-44)),tip=head?place(head,v(0,1484,-32)):place(chest,v(0,1484,-32));
-      if(base.distanceTo(tip)<s*260)m.neck=span(v(0,1384,-44),v(0,1484,-32),base,tip,s,front);
       if(H){
         const hs=clamp(hl.distanceTo(hr)/202,s*.84,s*1.16);
         hip=torsoMatrix(hl,hr,H.clone().add(diff(H,S)),h0,hs,height);
@@ -111,6 +203,7 @@ export function trackPose(w,h,landmarks,face,hands,atlas){
       }else{m.lumbar=chest;m.hips=chest}
     }
   }
+  attachHead(m,headPose(p,face,w,h,s),s,front,state,now);
   const matched={};
   if(atlas)for(const [j,hand] of (hands?.landmarks||[]).entries()){
     const q=hand.map(a=>v(a.x*w,(1-a.y)*h,-a.z*w));

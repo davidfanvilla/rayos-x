@@ -1,6 +1,6 @@
 // Volúmenes de referencia, no datos radiológicos. Créditos y licencias en CREDITOS.md.
 import * as T from './lib/three.module.min.js';
-import {modelPose,trackPose} from './rig.js?v=3d-h';
+import {modelPose,trackPose} from './rig.js?v=neck1';
 const assets=new URL('./assets/',import.meta.url);
 async function get(name,json=false) {
   const response=await fetch(new URL(name,assets));
@@ -27,7 +27,7 @@ const tissue={
   lungL:[0,.115,.40],lungR:[0,.115,.40],liver:[0,.14,0],
   kidneys:[0,.19,0],spleen:[0,.14,0],stomach:[0,.125,0]
 };
-const gain={skull:.205,jaw:.34,neck:.32,ribs:.54,sternum:.39,spine:.35,hips:.44,
+const gain={skull:.205,jaw:.34,neck:.39,ribs:.54,sternum:.39,spine:.35,hips:.44,
   lumbar:.41,cartilage:.13,scapulaL:.43,scapulaR:.43,footL:.69,footR:.69};
 function joint(n){
   if(['skull','skin','eyes','brain'].includes(n))return 'head';
@@ -40,6 +40,32 @@ export function part(name,p,f,detail=false){
   g.setIndex(new T.BufferAttribute(f,1));g.computeVertexNormals();g.computeBoundingSphere();
   const weights=tissue[name]||[gain[name]??.79,0,0];
   return {g,name,joint:joint(name),weights,detail,organ:!!tissue[name]&&name!=='skin'};
+}
+// Los archivos BodyParts3D agrupan mallas independientes en un único índice.
+// En head.bin, los primeros siete grupos repiten C1–C4 y tres discos. Se
+// conservan solo los de skeleton.bin para que no giren dos veces con la cabeza.
+export function articulatedParts({name,p,f}){
+  if(name==='skull'&&p.length===31226*3&&f.length===62416*3){
+    const start=3509;
+    return [part(name,p.subarray(start*3),f.subarray(7054*3).map(i=>i-start))];
+  }
+  if(name!=='neck'||p.length!==5228*3||f.length!==10500*3)return [part(name,p,f)];
+  // Orden de skeleton.bin: hioides, C1…C7 y seis discos, de arriba abajo.
+  const offsets=[0,348,937,1437,1914,2386,2881,3409,3999,4201,4397,4599,4801,5006,5228];
+  const joints=[4,1,2,3,4,5,6,7,2,3,4,5,6,7];
+  const groups=Array.from({length:7},()=>({xyz:[],indices:[]}));
+  let k=0;
+  for(let i=0;i<joints.length;i++){
+    const start=offsets[i],end=offsets[i+1];
+    const {xyz,indices}=groups[joints[i]-1],shift=xyz.length/3-start;
+    xyz.push(...p.subarray(3*start,3*end));
+    while(k<f.length&&f[k]<end)indices.push(f[k++]+shift);
+  }
+  return groups.map(({xyz,indices},i)=>{
+    const bone=part(name,new Float32Array(xyz),new Uint16Array(indices));
+    bone.joint='C'+(i+1);
+    return bone;
+  });
 }
 function addHands(list,atlas){
   for(const side of ['L','R'])for(const group of ['bones','carpals']){
@@ -199,23 +225,25 @@ class WebGLFilm {
 }
 export async function makeFilm(){
   const [skeleton,head,organs,atlas]=await Promise.all([get('skeleton.bin'),get('head.bin'),get('organs.bin'),get('hand-atlas.json',true)]);
-  const parts=[skeleton,head,organs].flatMap(decode).map(({name,p,f})=>part(name,p,f));
+  const parts=[skeleton,head,organs].flatMap(decode).flatMap(articulatedParts);
   addHands(parts,atlas);
+  let tracking={};
   const canvas=document.createElement('canvas');
   const gl=canvas.getContext('webgl2',{alpha:false,antialias:false,powerPreference:'high-performance'});
   const renderer=gl?new WebGLFilm(canvas,gl,parts):new (await import('./software.js?v=fx2')).SoftwareFilm(canvas);
   return {
     accelerated:!!gl,
+    resetTracking(){tracking={}},
     draw(dest,opts,view,live=null){
       const cap=gl?(live?1150:1700):(live?540:1024);
       const ratio=Math.min(1,cap/Math.max(dest.width,dest.height));
       const w=Math.max(2,Math.round(dest.width*ratio)),h=Math.max(2,Math.round(dest.height*ratio));
-      const pose=live?trackPose(w,h,live.points,live.face,live.hands,atlas):modelPose(w,h,view);
+      const pose=live?trackPose(w,h,live.points,live.face,live.hands,atlas,tracking,live.time):modelPose(w,h,view);
       // La cámara frontal presenta el torso como un espejo, incluido el lado del corazón.
       const reflected=live?.mirror&&pose.chest?.clone().scale(new T.Vector3(-1,1,1));
       for(const p of parts){
         const on=view?.hand?opts.bones&&['handR','forearmR'].includes(p.name):p.organ?opts.organs:p.name==='skin'?opts.bones&&opts.organs:opts.bones;
-        p.matrix=on?(p.organ&&p.joint==='chest'&&reflected?reflected:pose[p.joint]||(!p.detail&&pose.base)):null;
+        p.matrix=on?(p.organ&&p.joint==='chest'&&reflected?reflected:pose[p.joint]||(p.name==='neck'&&pose.neck)||(!p.detail&&pose.base)):null;
       }
       renderer.draw(parts,w,h,opts,live);
       const g=dest.getContext('2d');g.setTransform(1,0,0,1,0,0);

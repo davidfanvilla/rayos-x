@@ -1,6 +1,6 @@
 // Rayos X de David Villafán. Vídeo y modelos sincronizados en el dispositivo.
-import {makeFilm} from './anatomy.js?v=fx2';
-import {HOME,views} from './rig.js?v=3d-h';
+import {makeFilm} from './anatomy.js?v=neck1';
+import {HOME,views} from './rig.js?v=neck1';
 import {PALS,CMAP} from './palettes.js?v=fx2';
 import {setupRecording,composeCamera} from './recording.js?v=rec1';
 const VISION='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs';
@@ -54,6 +54,7 @@ const scanPat = (() => {
 })();
 
 function layout() {
+  film?.resetTracking();
   const r1 = topC.getBoundingClientRect();
   PW = Math.max(120, Math.round(r1.width)); PH = Math.max(120, Math.round(r1.height));
   DPR = Math.min(window.devicePixelRatio || 1, 2);
@@ -241,7 +242,7 @@ function grab(now) {
     if(mask[y*WW+x]>.5){x0=Math.min(x0,x);x1=Math.max(x1,x);y0=Math.min(y0,y);y1=Math.max(y1,y);count++}
   }
   bbox=count>N*.001?{x0:x0/WW,x1:x1/WW,y0:y0/WH,y1:y1/WH}:null;
-  film.draw(xrC,renderOptions(),null,{src:workC,mask,mirror,pixels:imgData.data,points:present?lm:[],face:faceData,hands:handData});
+  film.draw(xrC,renderOptions(),null,{time:ts,src:workC,mask,mirror,pixels:imgData.data,points:present?lm:[],face:faceData,hands:handData});
   frameNo++;fpsCount++;
   if(now-fpsT>1000){
     fps=fpsCount*1000/(now-fpsT);fpsCount=0;fpsT=now;
@@ -525,6 +526,7 @@ function tick(now){
   frameId=requestAnimationFrame(tick);
 }
 function clearTracking(){
+  film?.resetTracking();
   for(const f of filt){f.x.reset();f.y.reset();f.z.reset()}
   for(const p of lm)p.v=0;
   mask?.fill(0);smFace=faceData=handData=null;
